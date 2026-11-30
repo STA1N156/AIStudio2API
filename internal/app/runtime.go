@@ -1463,6 +1463,7 @@ func (service *trackedService) acquireWarmLease(ctx context.Context, selection a
 	failedWorkers := make(map[string]struct{})
 	var promoteFailure error
 	dispatch := service.workers.dispatch
+	forceFull := false
 	var waiter *dispatchWaiter
 	wait := func(delay time.Duration) error {
 		return waitScheduling(ctx, waiter.wake, delay)
@@ -1488,10 +1489,14 @@ func (service *trackedService) acquireWarmLease(ctx context.Context, selection a
 			continue
 		}
 		warm := service.workers.ReadyWarmAccountIDs()
-		active := service.workers.WarmAccountIDs()
-		groups, err := service.pool.ClassifyCandidates(ctx, selection, warm)
+		groups, warmOnly, err := service.pool.DispatchCandidates(ctx, selection, warm, !forceFull && len(failedWorkers) == 0)
+		forceFull = false
 		if err != nil {
 			return nil, err
+		}
+		var active []string
+		if !warmOnly {
+			active = service.workers.WarmAccountIDs()
 		}
 		groups.WarmReady = excludeAccountIDs(groups.WarmReady, failedWorkers)
 		groups.WarmAvailable = excludeAccountIDs(groups.WarmAvailable, failedWorkers)
@@ -1534,6 +1539,10 @@ func (service *trackedService) acquireWarmLease(ctx context.Context, selection a
 			if lease != nil || acquireErr != nil {
 				return lease, acquireErr
 			}
+		}
+		if warmOnly {
+			forceFull = true
+			continue
 		}
 		if len(groups.StandbyReady) == 0 && opening {
 			if err := wait(schedulingRecheck); err != nil {

@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 )
 
 // pageTab 是账户 WAA Worker 的一个页面：holder 为正在使用它的请求租约，extra 为 nil 时是 Worker 的主页面
 type pageTab struct {
-	holder *AccountLease
-	extra  *extraPage
+	holder    *AccountLease
+	extra     *extraPage
+	idleSince time.Time
 }
 
 // extraPage 是账户并发时按需打开的另一个官网页面，operationMu 串行化该页面的界面操作
@@ -76,6 +78,7 @@ func (worker *NativeWorker) usePage(ctx context.Context) (workerRuntime, *sync.M
 		}
 	}
 	tab.holder = lease
+	tab.idleSince = time.Time{}
 	return worker.tabRuntime(tab)
 }
 
@@ -101,6 +104,42 @@ func (worker *NativeWorker) tabRuntime(tab *pageTab) (workerRuntime, *sync.Mutex
 	return tab.extra.runtime, &tab.extra.operationMu, nil
 }
 
+// TrimIdlePages keeps the main page and gives released extra pages a reuse window.
+func (worker *NativeWorker) TrimIdlePages(now time.Time) error {
+	if !worker.tabsMu.TryLock() {
+		return nil
+	}
+	var retired []*extraPage
+	kept := worker.tabs[:0]
+	for _, tab := range worker.tabs {
+		if tab.extra != nil {
+			if lease := tab.holder; lease != nil && lease.operation.TryLock() {
+				if lease.released {
+					tab.holder = nil
+				}
+				lease.operation.Unlock()
+			}
+			if tab.holder == nil {
+				if tab.idleSince.IsZero() {
+					tab.idleSince = now
+				} else if now.Sub(tab.idleSince) >= 2*time.Minute {
+					retired = append(retired, tab.extra)
+					continue
+				}
+			}
+		}
+		kept = append(kept, tab)
+	}
+	clear(worker.tabs[len(kept):])
+	worker.tabs = kept
+	worker.tabsMu.Unlock()
+	var err error
+	for _, page := range retired {
+		err = errors.Join(err, page.runtime.Close())
+	}
+	return err
+}
+
 // closeExtraPages 等进行中的新开页面结束后关闭按需打开的其他页面，主页面保留
 func (worker *NativeWorker) closeExtraPages() error {
 	worker.openingMu.Lock()
@@ -116,6 +155,7 @@ func (worker *NativeWorker) closeExtraPages() error {
 		}
 		err = errors.Join(err, tab.extra.runtime.Close())
 	}
+	clear(worker.tabs[len(tabs):])
 	worker.tabs = tabs
 	return err
 }

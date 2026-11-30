@@ -498,6 +498,7 @@ type AccountPool struct {
 	modelAccounts         map[string][]string
 	modelTiers            map[string][]string
 	orderedIndices        []int
+	orderedPositions      map[string]int
 	continuationModels    map[string]Model
 	catalogAccountID      string
 	accountOrder          map[string]int
@@ -2896,6 +2897,26 @@ func (p *AccountPool) statusSnapshot(includeCooldowns bool) *AccountPool {
 	return view
 }
 
+// DispatchCandidates can omit standby accounts while a warm lease is available.
+// A missed lease must be retried with the full set before starting or evicting workers.
+func (p *AccountPool) DispatchCandidates(ctx context.Context, selection AccountSelection, warm []string, tryWarm bool) (AccountCandidateGroups, bool, error) {
+	if tryWarm && len(warm) > 0 && selection.AllowedAccountIDs == nil && selection.PreferredAccountID == "" &&
+		selection.AccountID == "" && selection.ResourceID == "" && contextAccount(ctx) == "" {
+		candidate := selection
+		candidate.AllowedAccountIDs = warm
+		candidate = p.scopedSelection(ctx, candidate)
+		candidate.ModelID = strings.TrimPrefix(strings.TrimSpace(candidate.ModelID), "models/")
+		p.mu.Lock()
+		groups, err := p.classifyCandidatesLocked(candidate, warm)
+		p.mu.Unlock()
+		if err == nil && len(groups.WarmReady)+len(groups.WarmAvailable) > 0 {
+			return groups, true, nil
+		}
+	}
+	groups, err := p.ClassifyCandidates(ctx, selection, warm)
+	return groups, false, err
+}
+
 // ClassifyCandidates 按 warm 集合分类目标请求的候选账户
 func (p *AccountPool) ClassifyCandidates(
 	ctx context.Context,
@@ -3195,15 +3216,7 @@ func waaBootstrapModelEligible(account *Account, modelID string) bool {
 }
 
 func (p *AccountPool) selectionIndicesLocked(selection AccountSelection) ([]int, error) {
-	var allowed map[string]struct{}
-	if selection.AllowedAccountIDs != nil {
-		allowed = make(map[string]struct{}, len(selection.AllowedAccountIDs))
-		for _, accountID := range selection.AllowedAccountIDs {
-			if accountID = strings.TrimSpace(accountID); accountID != "" {
-				allowed[accountID] = struct{}{}
-			}
-		}
-	}
+	ids := selection.AllowedAccountIDs
 	accountID := strings.TrimSpace(selection.AccountID)
 	if selection.ResourceID != "" {
 		owner, exists := p.resources[selection.ResourceID]
@@ -3218,10 +3231,8 @@ func (p *AccountPool) selectionIndicesLocked(selection AccountSelection) ([]int,
 	if accountID != "" {
 		for index, account := range p.accounts {
 			if account.ID == accountID {
-				if allowed != nil {
-					if _, exists := allowed[accountID]; !exists {
-						return nil, fmt.Errorf("%w：账户 %s 不在本次请求可用的账户中", ErrNoEligibleAccount, accountID)
-					}
+				if ids != nil && !slices.ContainsFunc(ids, func(id string) bool { return strings.TrimSpace(id) == accountID }) {
+					return nil, fmt.Errorf("%w：账户 %s 不在本次请求可用的账户中", ErrNoEligibleAccount, accountID)
 				}
 				return []int{index}, nil
 			}
@@ -3240,9 +3251,34 @@ func (p *AccountPool) selectionIndicesLocked(selection AccountSelection) ([]int,
 			}
 			return a < b
 		})
+		p.orderedPositions = make(map[string]int, len(p.orderedIndices))
+		for pos, idx := range p.orderedIndices {
+			p.orderedPositions[p.accounts[idx].ID] = pos
+		}
 	}
-	if allowed == nil {
+	if ids == nil {
 		return p.orderedIndices, nil
+	}
+	// For a small allowlist, visit only its members, preserving the global routing order.
+	if len(ids) <= len(p.accounts)/4 {
+		indices := make([]int, 0, len(ids))
+		for _, id := range ids {
+			if pos, ok := p.orderedPositions[strings.TrimSpace(id)]; ok {
+				indices = append(indices, pos)
+			}
+		}
+		slices.Sort(indices)
+		indices = slices.Compact(indices)
+		for i, pos := range indices {
+			indices[i] = p.orderedIndices[pos]
+		}
+		return indices, nil
+	}
+	allowed := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if id = strings.TrimSpace(id); id != "" {
+			allowed[id] = struct{}{}
+		}
 	}
 	indices := make([]int, 0, len(allowed))
 	for _, index := range p.orderedIndices {

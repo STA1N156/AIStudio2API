@@ -354,6 +354,14 @@ func (manager *accountWorkerManager) reapIdleWorkers() {
 		case <-ticker.C:
 			for manager.reapIdleWorker(time.Now().Add(-workerIdleTimeout)) {
 			}
+			now := time.Now()
+			for _, id := range manager.WarmAccountIDs() {
+				if worker := manager.residentWorker(id); worker != nil {
+					if err := worker.TrimIdlePages(now); err != nil {
+						manager.requests.log(id, "WARN", "关闭空闲页面失败", "error", err)
+					}
+				}
+			}
 		}
 	}
 }
@@ -653,13 +661,9 @@ func (manager *accountWorkerManager) workerConfigFor(
 // WarmAccountIDs 返回当前驻留的健康 WAA worker
 func (manager *accountWorkerManager) WarmAccountIDs() []string {
 	manager.mu.RLock()
-	accounts := make([]*accountWorker, 0, len(manager.accounts))
+	defer manager.mu.RUnlock()
+	warm := make([]string, 0, min(len(manager.accounts), max(0, manager.activeLimit())))
 	for _, account := range manager.accounts {
-		accounts = append(accounts, account)
-	}
-	manager.mu.RUnlock()
-	warm := make([]string, 0, len(accounts))
-	for _, account := range accounts {
 		if account.warm.Load() {
 			warm = append(warm, account.id)
 		}
@@ -706,9 +710,11 @@ func (manager *accountWorkerManager) occupiedWorkers() workerOccupancy {
 // ReadyWarmAccountIDs 返回可生成 proof 的预热账户
 func (manager *accountWorkerManager) ReadyWarmAccountIDs() []string {
 	manager.mu.RLock()
-	accounts := make([]*accountWorker, 0, len(manager.accounts))
+	accounts := make([]*accountWorker, 0, min(len(manager.accounts), max(0, manager.activeLimit())))
 	for _, account := range manager.accounts {
-		accounts = append(accounts, account)
+		if account.warm.Load() {
+			accounts = append(accounts, account)
+		}
 	}
 	manager.mu.RUnlock()
 	warm := make([]string, 0, len(accounts))
