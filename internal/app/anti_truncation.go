@@ -28,7 +28,7 @@ func antiTruncationModels(models []aistudio.Model) []aistudio.Model {
 	return result
 }
 
-// prepareAntiTruncation 在本次请求中加入回复工具，客户端已有的工具选择优先。
+// prepareAntiTruncation 加入内部回复工具；客户端自己声明回复工具时保留其选择。
 func prepareAntiTruncation(request *aistudio.GenerateRequest) bool {
 	model := strings.TrimPrefix(request.Model, "models/")
 	if !strings.HasPrefix(model, antiTruncationPrefix) {
@@ -37,8 +37,7 @@ func prepareAntiTruncation(request *aistudio.GenerateRequest) bool {
 	request.Model = strings.TrimPrefix(model, antiTruncationPrefix)
 	request.SystemTail = antiTruncationSystemTail
 	// 客户端拥有的回复工具仍原样返回，但最新输入也需要包装。
-	mode := request.Tools.ToolConfig.Mode
-	if mode == "none" || mode == "required" || len(request.Tools.ToolConfig.AllowedFunctionNames) > 0 || slices.ContainsFunc(request.Tools.Functions, func(function aistudio.FunctionDeclaration) bool {
+	if slices.ContainsFunc(request.Tools.Functions, func(function aistudio.FunctionDeclaration) bool {
 		return function.Name == replyToolName
 	}) {
 		wrapLatestUserInput(request)
@@ -50,6 +49,7 @@ func prepareAntiTruncation(request *aistudio.GenerateRequest) bool {
 		Parameters:  json.RawMessage(`{"type":"object","properties":{"content":{"type":"string","description":"本次回复的原文，保留原有格式；作为 JSON 字符串正确转义。"}},"required":["content"]}`),
 	})
 	request.Tools.ToolConfig.Mode = "required"
+	request.Tools.ToolConfig.AllowedFunctionNames = nil
 	if len(request.Tools.Functions) == 1 {
 		request.Tools.ToolConfig.AllowedFunctionNames = []string{replyToolName}
 		request.Tools.ToolConfig.StreamReplyArguments = !request.Unary && (strings.HasPrefix(request.Model, "gemini-3") || strings.HasPrefix(request.Model, "gemini-4"))

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -30,6 +31,45 @@ func TestUpgradePreservesAntiTruncationAndThinking(t *testing.T) {
 			t.Fatalf("thinking suffix %s: %v", suffix, err)
 		}
 	}
+}
+
+func TestAntiTruncationToolSelection(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		config aistudio.ToolConfig
+	}{
+		{"required", aistudio.ToolConfig{Mode: "required"}},
+		{"none", aistudio.ToolConfig{Mode: "none"}},
+		{"named", aistudio.ToolConfig{Mode: "required", AllowedFunctionNames: []string{"view_image"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			viewer := aistudio.FunctionDeclaration{Name: "view_image", Description: "Read an image"}
+			request := aistudio.GenerateRequest{
+				Model: antiTruncationPrefix + "gemini-4-carbon",
+				Tools: aistudio.Tools{Functions: []aistudio.FunctionDeclaration{viewer}, ToolConfig: tc.config},
+			}
+			if !prepareAntiTruncation(&request) {
+				t.Fatal("reply tool was not injected")
+			}
+			tools := request.Tools
+			if len(tools.Functions) != 2 || !reflect.DeepEqual(tools.Functions[0], viewer) || tools.Functions[1].Name != replyToolName {
+				t.Fatalf("expected original tool and reply tool, got %+v", tools.Functions)
+			}
+			if tools.ToolConfig.Mode != "required" || len(tools.ToolConfig.AllowedFunctionNames) != 0 {
+				t.Fatalf("expected both tools to be selectable, got %+v", tools.ToolConfig)
+			}
+		})
+	}
+	t.Run("caller-owned reply", func(t *testing.T) {
+		tools := aistudio.Tools{
+			Functions:  []aistudio.FunctionDeclaration{{Name: replyToolName, Description: "Client reply"}},
+			ToolConfig: aistudio.ToolConfig{Mode: "none"},
+		}
+		request := aistudio.GenerateRequest{Model: antiTruncationPrefix + "gemini-4-carbon", Tools: tools}
+		if prepareAntiTruncation(&request) || !reflect.DeepEqual(request.Tools, tools) {
+			t.Fatalf("client-owned reply tool changed: %+v", request.Tools)
+		}
+	})
 }
 
 func TestUpgradeAntiTruncationStreamsWithoutDuplicateText(t *testing.T) {
