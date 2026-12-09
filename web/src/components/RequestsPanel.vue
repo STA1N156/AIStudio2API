@@ -4,7 +4,8 @@ import { computed, onScopeDispose, ref, watch } from 'vue'
 import { api } from '@/api'
 import { channelLabelKey, useI18n, type TranslationKey } from '@/i18n'
 import { usePaged } from '@/paging'
-import type { Account, Cooldown, RequestState, RequestSummary } from '@/types'
+import { defaultQuotaWeights, quotaModelID, quotaUnits } from '@/quotaWeights'
+import type { Account, Cooldown, ModelQuotaWeights, RequestState, RequestSummary } from '@/types'
 import UiIcon from './UiIcon.vue'
 import UiPager from './UiPager.vue'
 import UiSelect, { keepSelected } from './UiSelect.vue'
@@ -12,6 +13,7 @@ import UiSelect, { keepSelected } from './UiSelect.vue'
 const props = defineProps<{
   accounts: Account[]
   cooldowns: Cooldown[]
+  quotaWeights?: Record<string, ModelQuotaWeights>
   requests: RequestSummary[]
   loading: boolean
   cooldownError: string
@@ -165,6 +167,34 @@ const {
   pages: cooldownPages,
   paged: pagedCooldowns,
 } = usePaged(cooldownGroups, pageSize)
+const quotaFormat = computed(
+  () => new Intl.NumberFormat(locale.value, { maximumFractionDigits: 2, useGrouping: false }),
+)
+const displayedCooldowns = computed(() =>
+  pagedCooldowns.value.map((group) => {
+    const weights = props.quotaWeights?.[quotaModelID(group.model)] ?? defaultQuotaWeights
+    const weighted = weights.pro !== 1 || weights.ultra !== 1
+    const ultra = group.rows[0]!
+    const pro = group.rows[1]!
+    const quotaCooled = quotaUnits(
+      group.accounts.size,
+      pro.accounts.size,
+      ultra.accounts.size,
+      weights,
+    )
+    const quotaTotal = quotaUnits(group.eligible, pro.total, ultra.total, weights)
+    const percent = quotaTotal > 0 ? Math.min(100, (quotaCooled / quotaTotal) * 100) : 0
+    const format = quotaFormat.value
+    const counts = `${format.format(quotaCooled)} / ${format.format(quotaTotal)}`
+    return {
+      ...group,
+      quotaCooled,
+      quotaTotal,
+      percent,
+      progressLabel: weighted ? `${counts} · ${format.format(percent)}%` : counts,
+    }
+  }),
+)
 const {
   page: requestPage,
   pages: requestPages,
@@ -320,7 +350,11 @@ async function cancelRequest(request: RequestSummary): Promise<void> {
           ref="cooldownList"
           class="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
         >
-          <div v-for="group in pagedCooldowns" :key="group.model" class="border-b border-line/60">
+          <div
+            v-for="group in displayedCooldowns"
+            :key="group.model"
+            class="border-b border-line/60"
+          >
             <button
               type="button"
               class="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-raised"
@@ -331,9 +365,11 @@ async function cancelRequest(request: RequestSummary): Promise<void> {
               <span class="min-w-0 flex-1 break-words text-sm text-gray-200">{{
                 group.model
               }}</span>
-              <span class="shrink-0 font-mono text-xs text-gray-400"
-                >{{ group.accounts.size }} / {{ group.eligible }}</span
+              <span
+                class="max-w-[55%] shrink-0 text-right font-mono text-xs text-gray-400 [overflow-wrap:anywhere]"
               >
+                {{ group.progressLabel }}
+              </span>
               <UiIcon
                 name="chevronRight"
                 :size="14"
@@ -346,16 +382,14 @@ async function cancelRequest(request: RequestSummary): Promise<void> {
                 role="progressbar"
                 :aria-label="`${group.model} ${t('cooldowns.title')}`"
                 :aria-valuemin="0"
-                :aria-valuemax="Math.max(1, group.eligible)"
-                :aria-valuenow="group.accounts.size"
-                :aria-valuetext="`${group.accounts.size} / ${group.eligible}`"
+                :aria-valuemax="group.quotaTotal || 1"
+                :aria-valuenow="group.quotaCooled"
+                :aria-valuetext="group.progressLabel"
                 class="h-1.5 overflow-hidden rounded-full bg-raised"
               >
                 <div
                   class="h-full rounded-full bg-yellow-500 transition-[width]"
-                  :style="{
-                    width: `${group.eligible ? Math.min(100, (group.accounts.size / group.eligible) * 100) : 0}%`,
-                  }"
+                  :style="{ width: `${group.percent}%` }"
                 ></div>
               </div>
             </div>
@@ -365,12 +399,12 @@ async function cancelRequest(request: RequestSummary): Promise<void> {
               class="mx-4 mb-3 space-y-3 rounded-md border border-line/70 bg-canvas/40 px-3 py-3"
             >
               <div
-                v-if="showForecast && group.eligible > 0"
+                v-if="showForecast && group.quotaTotal > 0"
                 class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs text-gray-400"
               >
                 <span>{{ t('cooldowns.projectedUsage') }}</span>
                 <span class="font-mono text-gray-200">
-                  {{ projectedUsage(group.accounts.size, group.eligible) }}%
+                  {{ projectedUsage(group.quotaCooled, group.quotaTotal) }}%
                 </span>
               </div>
               <div v-for="row in group.rows" :key="row.tier" class="space-y-1.5">

@@ -516,6 +516,8 @@ export const messages: Record<TranslationKey, string> = {
   'models.accountsSaved': 'Konten gespeichert und aktiv',
   'models.channelAll': 'Alle Kanäle',
   'models.channelSaved': 'Kanal gespeichert und aktiv',
+  'models.quotaWeights': 'Kontingentgewichtung',
+  'models.quotaWeightsSaved': 'Kontingentgewichtung gespeichert',
   'settings.activeValue': 'Aktiver Wert',
   'settings.previewFallback':
     '{configured} ist belegt oder nicht verfügbar; die Vorschau lauscht auf {active}',

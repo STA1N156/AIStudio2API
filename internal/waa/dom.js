@@ -32,10 +32,12 @@
     return { href: record.href, origin: record.origin, protocol: record.protocol, host: record.host, hostname: record.hostname, port: record.port, pathname: record.pathname, search: record.search, hash: record.hash };
   };
   const ES = new Set(['Object', 'Function', 'Array', 'Boolean', 'Date', 'Number', 'String', 'RegExp', 'Error', 'InternalError', 'AggregateError', 'EvalError', 'RangeError', 'ReferenceError', 'SuppressedError', 'SyntaxError', 'TypeError', 'URIError', 'ArrayBuffer', 'SharedArrayBuffer', 'Int8Array', 'Uint8Array', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'Float32Array', 'Float64Array', 'Uint8ClampedArray', 'BigInt64Array', 'BigUint64Array', 'Float16Array', 'BigInt', 'Map', 'Set', 'WeakMap', 'WeakSet', 'DataView', 'Symbol', 'Promise', 'Proxy', 'FinalizationRegistry', 'WeakRef', 'Iterator', 'DisposableStack', 'AsyncDisposableStack']);
-  const infos = Object.create(null);
   const protos = Object.create(null);
   const ctors = Object.create(null);
-  const parentOf = Object.create(null);
+  const parentOf = shape.interfaces.parents;
+  const aliases = Object.assign(Object.create(null), shape.interfaces.aliases);
+  const canonicalOf = name => aliases[name] || name;
+  const hasInterface = name => Boolean(name && Object.prototype.hasOwnProperty.call(parentOf, canonicalOf(name)));
   const singletons = Object.create(null);
   const getterCache = new Map();
   const promiseMembers = new Set(shape.promises || []);
@@ -85,7 +87,7 @@
       case 'a': return encoded.v.map(decode);
       case 'ref': return resolveRef(encoded.v);
       case 'f': return nativeFunction(encoded.v, function () {});
-      case 'o': return infos[encoded.k] || infos[encoded.c] ? create(infos[encoded.k] ? encoded.k : encoded.c) : plainObject(encoded.c);
+      case 'o': return hasInterface(encoded.k) ? create(encoded.k) : hasInterface(encoded.c) ? create(encoded.c) : plainObject(encoded.c);
       case 'throw': return throwCaptured(encoded.v);
       default: return undefined;
     }
@@ -257,22 +259,16 @@
   const installEntry = (target, iface, entry, ctor) => {
     if (installable(entry)) define(target, keyOf(entry.n), entryDescriptor(target, iface, entry, ctor));
   };
-  // templateEntries 保存各接口原型按需生成的条目，与模板键顺序一致
-  const templateEntries = Object.create(null);
-  // templateProperty 生成接口原型模板中第 index 个成员，返回是否访问器、值、getter、setter 与三个属性标志
-  const templateProperty = (iface, index) => {
-    const entries = templateEntries[iface] ??= shape.members(iface).filter(installable);
-    const descriptor = entryDescriptor(protos[iface], iface, entries[index], ctors[iface]);
-    return ['get' in descriptor, descriptor.value, descriptor.get, descriptor.set, Boolean(descriptor.writable), descriptor.enumerable, descriptor.configurable];
-  };
-  host.setTemplateResolver(templateProperty);
+  host.setTemplateResolver((object, iface) => {
+    for (const entry of shape.members(iface)) installEntry(object, iface, entry, ctors[iface]);
+  });
   let quietCreate = 0;
   const exposed = host.exposed;
   const create = (iface, values) => {
-    const info = infos[iface];
-    const proto = protos[iface] || Object.prototype;
+    const canonical = canonicalOf(iface);
+    const proto = getProto(canonical) || Object.prototype;
     const object = Object.create(proto);
-    const brand = { iface: info ? info.cn : iface, values: values || shape.defaults[iface] || {}, over: Object.create(null), cache: new Map(), children: null, parent: null, attrs: null, listeners: null, realm: api };
+    const brand = { iface: canonical, values: values || shape.defaults[iface] || {}, over: Object.create(null), cache: new Map(), children: null, parent: null, attrs: null, listeners: null, realm: api };
     if (host.resolveInterface && !quietCreate) host.resolveInterface(brand.iface);
     if (brand.iface === 'Storage') return storageProxy(object, brand);
     brands.set(object, brand);
@@ -308,29 +304,33 @@
     setLength(ctor, info.l || 0);
     return ctor;
   };
-  for (const info of shape.interfaces) {
-    infos[info.n] = info;
-    if (info.cn !== info.n) continue;
-    parentOf[info.n] = info.pp && info.pp !== 'Object' && infos[info.pp] ? info.pp : (info.p || null);
-    if (ES.has(info.n) && typeof g[info.n] === 'function') {
-      ctors[info.n] = g[info.n];
-      protos[info.n] = g[info.n].prototype;
-      continue;
+  const builtins = Object.create(null);
+  for (const name of ES) {
+    if (typeof g[name] === 'function') builtins[name] = g[name];
+  }
+  const getCtor = name => {
+    const canonical = canonicalOf(name);
+    if (ctors[canonical]) return ctors[canonical];
+    if (!hasInterface(canonical)) return undefined;
+    const builtin = builtins[canonical];
+    if (builtin) {
+      protos[canonical] = builtin.prototype;
+      return ctors[canonical] = builtin;
     }
-    const proto = host.templatedObject(info.cn, info.pk.filter(([name, kind]) => memberInstallable(name, kind)).map(([name]) => name), info.pp && protos[info.pp] ? protos[info.pp] : Object.prototype);
+    const info = shape.iface(canonical);
+    const proto = host.templatedObject(canonical, info.pp && getProto(info.pp) || Object.prototype);
     const ctor = makeConstructor(info, proto);
-    if (info.p && ctors[info.p]) Object.setPrototypeOf(ctor, ctors[info.p]);
-    for (const entry of info.st) installEntry(ctor, info.cn, entry, ctor);
-    ctors[info.n] = ctor;
-    protos[info.n] = proto;
-  }
-  for (const info of shape.interfaces) {
-    if (info.cn !== info.n) {
-      ctors[info.n] = ctors[info.cn];
-      protos[info.n] = protos[info.cn];
-    }
-  }
-  host.interfaceParents(parentOf);
+    const parent = info.p && getCtor(info.p);
+    if (parent) Object.setPrototypeOf(ctor, parent);
+    ctors[canonical] = ctor;
+    protos[canonical] = proto;
+    for (const entry of info.st) installEntry(ctor, canonical, entry, ctor);
+    return ctor;
+  };
+  const getProto = name => {
+    getCtor(name);
+    return protos[canonicalOf(name)];
+  };
   const realmShape = shape[realmName];
   const windowValues = Object.assign({}, realmShape.windowValues);
   const profileWindow = (profile.window || {});
@@ -343,39 +343,30 @@
     if (singletons.document) Object.assign(brands.get(singletons.document).over, { URL: address, documentURI: address });
   };
   brands.set(g, windowBrand);
-  const windowProperties = Object.create(protos.EventTarget);
+  const windowProperties = Object.create(getProto('EventTarget'));
   const windowPropertiesLevel = realmShape.chain.find(level => level.name === 'WindowProperties');
   if (windowPropertiesLevel) for (const entry of windowPropertiesLevel.own) installEntry(windowProperties, 'WindowProperties', entry, null);
-  Object.setPrototypeOf(protos.Window, windowProperties);
-  Object.setPrototypeOf(g, protos.Window);
+  const windowProto = getProto('Window');
+  Object.setPrototypeOf(windowProto, windowProperties);
+  Object.setPrototypeOf(g, windowProto);
   const existing = Object.create(null);
   for (const key of Reflect.ownKeys(g)) existing[typeof key === 'symbol' ? '@@' + key.description.replace(/^Symbol\./, '') : key] = Object.getOwnPropertyDescriptor(g, key);
   const keep = Object.create(null);
   const pageGlobals = profile.globals || {};
-  for (const entry of realmShape.global) {
+  const buildGlobal = (entry, previous) => {
     const name = entry.n;
-    if (/^\d+$/.test(name) || name === 'undefined' || name === 'NaN' || name === 'Infinity') continue;
-    const key = keyOf(name);
-    if (key === undefined) continue;
     const flags = entry.f || '';
-    const previous = existing[name];
-    keep[name] = true;
-    if (previous && !previous.configurable) continue;
-    if (previous) delete g[key];
     if (entry.k === 'i') {
-      const value = ctors[name] || (previous && previous.value);
-      if (value !== undefined) define(g, key, { configurable: has(flags, 'c'), enumerable: has(flags, 'e'), writable: has(flags, 'w'), value });
-      continue;
+      const value = getCtor(name) || (previous && previous.value);
+      return value === undefined ? null : { configurable: has(flags, 'c'), enumerable: has(flags, 'e'), writable: has(flags, 'w'), value };
     }
     if (entry.k === 'm') {
       let value = previous && 'value' in previous ? previous.value : undefined;
       if (value === undefined) value = hostGlobals[name] ? nativeFunction(entry.fn || name, hostGlobals[name]) : makeMethod('Window', entry);
-      define(g, key, { configurable: has(flags, 'c'), enumerable: has(flags, 'e'), writable: has(flags, 'w'), value });
-      continue;
+      return { configurable: has(flags, 'c'), enumerable: has(flags, 'e'), writable: has(flags, 'w'), value };
     }
     if (entry.k === 'a') {
-      define(g, key, { configurable: has(flags, 'c'), enumerable: has(flags, 'e'), get: entry.g ? makeGetter('Window', entry) : undefined, set: entry.s ? makeSetter('Window', entry) : undefined });
-      continue;
+      return { configurable: has(flags, 'c'), enumerable: has(flags, 'e'), get: entry.g ? makeGetter('Window', entry) : undefined, set: entry.s ? makeSetter('Window', entry) : undefined };
     }
     if (entry.k === 'v') {
       let value = previous && 'value' in previous ? previous.value : undefined;
@@ -384,8 +375,30 @@
         const namespace = shape.namespaces[name];
         value = namespace ? namespaceObject(name, namespace) : entry.v.t === 'o' ? plainObject(entry.v.c) : entry.v.t === 'ref' ? undefined : decode(entry.v);
       }
-      define(g, key, { configurable: has(flags, 'c'), enumerable: has(flags, 'e'), writable: has(flags, 'w'), value });
+      return { configurable: has(flags, 'c'), enumerable: has(flags, 'e'), writable: has(flags, 'w'), value };
     }
+    return null;
+  };
+  const lazyGlobals = new Map();
+  const frameKeys = realmName === 'frame' ? realmShape.freshKeys : [];
+  const frameLazy = new Set(frameKeys.slice(0, Math.max(0, frameKeys.indexOf('Function'))));
+  for (const entry of realmShape.global) {
+    const name = entry.n;
+    if (/^\d+$/.test(name) || name === 'undefined' || name === 'NaN' || name === 'Infinity') continue;
+    const key = keyOf(name);
+    if (key === undefined) continue;
+    const previous = existing[name];
+    keep[name] = true;
+    if (previous && !previous.configurable) continue;
+    if (!previous && typeof key === 'string' && has(entry.f || '', 'c') &&
+        (realmName === 'top' || frameLazy.has(name)) && (entry.k === 'i' && hasInterface(name) ||
+        entry.k === 'm' || entry.k === 'a' || entry.k === 'v' && shape.namespaces[name])) {
+      lazyGlobals.set(name, entry);
+      continue;
+    }
+    if (previous) delete g[key];
+    const descriptor = buildGlobal(entry, previous);
+    if (descriptor) define(g, key, descriptor);
   }
   for (const name of Object.keys(existing)) {
     if (keep[name] || name.startsWith('__waa') || !existing[name].configurable) continue;
@@ -446,8 +459,10 @@
     },
     // stableSingleton 判断已取得的单例在之后的 singleton 调用中保持同一对象；创建 document 时会替换先行创建的 document 子节点单例
     stableSingleton: path => !path.startsWith('document.') || singletons.document !== undefined,
-    ctor: name => ctors[name],
-    proto: name => protos[name],
+    ctor: getCtor,
+    proto: getProto,
+    lazyGlobals,
+    buildGlobal: entry => buildGlobal(entry, undefined),
     pageOrigin: () => pageOrigin(),
     userActivation,
     // activate 记录一次用户点击或按键
@@ -498,7 +513,7 @@
           over.clipboardData = data;
         } else {
           Object.assign(over, { view: g, detail: 0, inputType: 'insertFromPaste', data: text, dataTransfer: null, isComposing: false });
-          if (type === 'input') Object.getOwnPropertyDescriptor(protos[isA(brandFor(target).iface, 'HTMLInputElement') ? 'HTMLInputElement' : 'HTMLTextAreaElement'], 'value').set.call(target, text);
+          if (type === 'input') Object.getOwnPropertyDescriptor(getProto(isA(brandFor(target).iface, 'HTMLInputElement') ? 'HTMLInputElement' : 'HTMLTextAreaElement'), 'value').set.call(target, text);
         }
         dispatch(target, event);
       }
@@ -1218,8 +1233,7 @@
     if (attributeCache.has(iface)) return attributeCache.get(iface);
     const names = [];
     for (let current = iface; current; current = parentOf[current]) {
-      const info = infos[current];
-      if (info) for (const [name, kind] of info.pk) if (kind === 'a') names.push(name);
+      if (hasInterface(current)) for (const entry of shape.members(current)) if (entry.k === 'a') names.push(entry.n);
     }
     attributeCache.set(iface, names);
     return names;
@@ -1608,7 +1622,7 @@
     'Document.createDocumentFragment': function () { const node = create('DocumentFragment'); brandFor(node).document = this; return node; },
     'Document.createEvent': (brand, [type]) => {
       const iface = eventInterfaces[String(type).toLowerCase()];
-      if (!iface || !protos[iface]) throw new g.DOMException('Operation is not supported', 'NotSupportedError');
+      if (!hasInterface(iface)) throw new g.DOMException('Operation is not supported', 'NotSupportedError');
       const event = create(iface);
       brandFor(event).over.timeStamp = g.performance ? g.performance.now() : 0;
       return event;
@@ -1672,8 +1686,7 @@
       const json = value => value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || (value && typeof value.toJSON === 'function') ? value : undefined;
       const result = {};
       for (const iface of chain) {
-        const info = infos[iface];
-        if (!info || !shape.members(iface).some(entry => entry.n === 'toJSON')) continue;
+        if (!hasInterface(iface) || !shape.members(iface).some(entry => entry.n === 'toJSON')) continue;
         for (const entry of shape.members(iface)) {
           if (entry.k !== 'a' || !entry.g || /^on[a-z]/.test(entry.n)) continue;
           const value = read(this, brand, entry.n, iface);
@@ -1927,9 +1940,8 @@
     },
     'Window.blur': () => {},
   });
-  for (const info of shape.interfaces) {
-    if (ES.has(info.n) || !info.pi) continue;
-    const iface = info.n;
+  for (const iface of shape.interfaces.pairs) {
+    if (ES.has(iface)) continue;
     methods[iface + '.entries'] = brand => pairIterator(iface, brand, 'key+value');
     methods[iface + '.keys'] = brand => pairIterator(iface, brand, 'key');
     methods[iface + '.values'] = brand => pairIterator(iface, brand, 'value');

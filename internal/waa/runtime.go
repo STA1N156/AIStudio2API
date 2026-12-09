@@ -423,10 +423,6 @@ func (runtime *Runtime) start(options Options, sourceName, prelude string, compl
 		return fmt.Errorf("执行 WAA 解释器: %w", err)
 	}
 	cx.ReleaseValue(value)
-	if value, err = state.invoke(top.order, 0); err != nil {
-		return fmt.Errorf("排列 WAA 顶层全局键: %w", err)
-	}
-	cx.ReleaseValue(value)
 	object, err := handleOf(cx.Get(top.global, options.Challenge.GlobalName))
 	if err != nil {
 		return errors.New("WAA 解释器未定义全局对象")

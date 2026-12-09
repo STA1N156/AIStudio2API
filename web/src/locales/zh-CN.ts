@@ -488,6 +488,8 @@ export const messages = {
   'models.accountsSaved': '账户已保存，立即生效',
   'models.channelAll': '全部通道',
   'models.channelSaved': '通道已保存，立即生效',
+  'models.quotaWeights': '额度系数',
+  'models.quotaWeightsSaved': '额度系数已保存',
   'settings.activeValue': '当前生效',
   'settings.previewFallback': '{configured} 被占用或不可用，预览服务已改用 {active}',
   'settings.pendingService': '已保存值将在下次生成服务启动时生效',

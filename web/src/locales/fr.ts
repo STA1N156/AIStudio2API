@@ -519,6 +519,8 @@ export const messages: Record<TranslationKey, string> = {
   'models.accountsSaved': 'Comptes enregistrés et appliqués',
   'models.channelAll': 'Tous les canaux',
   'models.channelSaved': 'Canal enregistré et appliqué',
+  'models.quotaWeights': 'Coefficients de quota',
+  'models.quotaWeightsSaved': 'Coefficients de quota enregistrés',
   'settings.activeValue': 'Valeur active',
   'settings.previewFallback':
     '{configured} est occupé ou indisponible ; l’aperçu écoute sur {active}',

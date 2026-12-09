@@ -482,6 +482,7 @@ async function logout(): Promise<void> {
             v-else-if="currentTab === 'requests'"
             :accounts="accounts"
             :cooldowns="cooldowns"
+            :quota-weights="config?.model_quota_weights"
             :requests="requests"
             :loading="loading.requests || loading.cooldowns"
             :cooldown-error="errors.cooldowns"

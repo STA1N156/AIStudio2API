@@ -48,6 +48,7 @@ var configKeys = [...]string{
 	"UPSTREAM_CHANNELS",
 	"MODEL_MAPPING",
 	"MODEL_TIERS",
+	"MODEL_QUOTA_WEIGHTS",
 	"MODEL_CHANNELS",
 	"MODEL_ACCOUNTS",
 	"WAA_BACKEND",
@@ -156,6 +157,7 @@ type Config struct {
 	UpstreamChannels       []string
 	ModelMapping           string
 	ModelTiers             map[string][]string
+	ModelQuotaWeights      map[string]ModelQuotaWeights
 	ModelChannels          string
 	ModelAccounts          string
 	WAABackend             string
@@ -273,6 +275,13 @@ var configSetters = map[string]func(*Config, string) error{
 			return nil
 		}
 		return json.Unmarshal([]byte(value), &c.ModelTiers)
+	},
+	"MODEL_QUOTA_WEIGHTS": func(c *Config, value string) error {
+		c.ModelQuotaWeights = nil
+		if strings.TrimSpace(value) == "" {
+			return nil
+		}
+		return json.Unmarshal([]byte(value), &c.ModelQuotaWeights)
 	},
 	"MODEL_CHANNELS":   textSetter(func(c *Config) *string { return &c.ModelChannels }, strings.TrimSpace),
 	"MODEL_ACCOUNTS":   textSetter(func(c *Config) *string { return &c.ModelAccounts }, strings.TrimSpace),
@@ -432,6 +441,14 @@ var configChecks = []configCheck{
 	{[]string{"MODEL_MAPPING"}, func(c Config) error {
 		_, err := ParseModelMapping(c.ModelMapping)
 		return err
+	}},
+	{[]string{"MODEL_QUOTA_WEIGHTS"}, func(c Config) error {
+		for model, weights := range c.ModelQuotaWeights {
+			if strings.TrimSpace(model) == "" || !weights.Valid() {
+				return fmt.Errorf("MODEL_QUOTA_WEIGHTS 模型不能为空，Pro 和 Ultra 系数必须大于 0 且不超过 1000000")
+			}
+		}
+		return nil
 	}},
 	{[]string{"MODEL_CHANNELS"}, func(c Config) error {
 		_, err := ParseModelChannels(c.ModelChannels)
@@ -611,8 +628,13 @@ func (c Config) KeepEnvironment(saved Config) Config {
 // envValues 返回每个配置键在 .env 中的文本值
 func (c Config) envValues() map[string]string {
 	modelTiers, _ := json.Marshal(c.ModelTiers)
+	var modelQuotaWeights []byte
+	if len(c.ModelQuotaWeights) > 0 {
+		modelQuotaWeights, _ = json.Marshal(c.ModelQuotaWeights)
+	}
 	return map[string]string{
 		"MODEL_TIERS":              string(modelTiers),
+		"MODEL_QUOTA_WEIGHTS":      string(modelQuotaWeights),
 		"AUTO_START":               strconv.FormatBool(c.AutoStart),
 		"HIDE_DOCK_ICON":           strconv.FormatBool(c.HideDockIcon),
 		"REQUEST_BODY_LOG":         strconv.FormatBool(c.RequestBodyLog),

@@ -516,6 +516,8 @@ export const messages: Record<TranslationKey, string> = {
   'models.accountsSaved': 'アカウントを保存し、すぐに反映しました',
   'models.channelAll': 'すべてのチャネル',
   'models.channelSaved': 'チャネルを保存し、すぐに反映しました',
+  'models.quotaWeights': '割り当ての係数',
+  'models.quotaWeightsSaved': '割り当ての係数を保存しました',
   'settings.activeValue': '適用中の値',
   'settings.previewFallback':
     '{configured} は使用中または利用できないため、プレビューは {active} で待ち受けています',

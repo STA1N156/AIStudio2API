@@ -46,13 +46,18 @@
       if (!value) members.set(name, value = parseJSON(natives.shapeEntry('pr', name)));
       return value;
     };
+    const ifaces = new Map();
+    shared.shape.iface = name => {
+      if (!ifaces.has(name)) ifaces.set(name, parseJSON(natives.shapeEntry('iface', name)));
+      return ifaces.get(name);
+    };
   }
   const registry = shared.registry;
   const brands = shared.brands;
   const realmName = config.realm;
   const started = config.started;
   let lazy = null;
-  const parents = Object.create(null);
+  const parents = shared.shape.interfaces.parents;
   const aliases = { Image: 'HTMLImageElement', Audio: 'HTMLAudioElement', Option: 'HTMLOptionElement' };
   const factories = { HTMLImageElement: 'Image', HTMLAudioElement: 'Audio', HTMLOptionElement: 'Option' };
   const numberNames = ['isNaN', 'isFinite', 'parseInt', 'parseFloat', 'NaN', 'Infinity', 'Number'];
@@ -61,10 +66,11 @@
   const resolve = name => {
     if (!lazy || !lazy.has(name)) return false;
     const define = key => {
-      const descriptor = lazy.get(key);
-      if (descriptor === undefined) return;
+      if (!lazy.has(key)) return;
+      const descriptor = lazy.get(key) ?? api.buildGlobal(api.lazyGlobals.get(key));
       lazy.delete(key);
-      defineProperty(g, key, descriptor);
+      api.lazyGlobals.delete(key);
+      if (descriptor) defineProperty(g, key, descriptor);
     };
     if (aliases[name]) name = aliases[name];
     if (numberNames.includes(name)) {
@@ -141,19 +147,15 @@
   const ancestors = Object.create(null);
   // isA 判断 iface 是否为 target 或继承自 target
   const isA = (iface, target) => {
-    const set = ancestors[iface];
-    return set ? set.has(target) : iface === target;
+    if (iface === target) return true;
+    let set = ancestors[iface];
+    if (!set) {
+      set = ancestors[iface] = new Set();
+      for (let parent = parents[iface]; typeof parent === 'string' && parent && !set.has(parent); parent = parents[parent]) set.add(parent);
+    }
+    return set.has(target);
   };
   let resolver = null;
-  // materialize 按模板键顺序定义接口原型的成员
-  const materialize = (object, id, keys) => {
-    for (let index = 0; index < keys.length; index++) {
-      const key = keys[index];
-      const [accessor, value, get, set, writable, enumerable, configurable] = resolver(id, index);
-      const name = typeof key === 'string' && key.startsWith('@@') ? Symbol[key.slice(2)] : key;
-      defineProperty(object, name, accessor ? { get, set, enumerable, configurable } : { value, writable, enumerable, configurable });
-    }
-  };
   // orderKeys 把自有字符串键从首个与 names 顺序不同的位置起按 names 顺序重新定义
   const orderKeys = (object, names) => {
     const wanted = new Set(names);
@@ -191,14 +193,6 @@
     installDOM,
     shape: shared.shape,
     brands,
-    interfaceParents(table) {
-      Object.assign(parents, table);
-      for (const name of Object.keys(table)) {
-        const set = new Set([name]);
-        for (let parent = table[name]; parent; parent = table[String(parent)]) set.add(String(parent));
-        ancestors[name] = set;
-      }
-    },
     isA: (iface, target) => isA(String(iface), String(target)),
     brandCheck(self, iface) {
       if (self === undefined || self === null) self = g;
@@ -226,8 +220,8 @@
     callListener: natives.callListener,
     digest: (name, data) => natives.digest(String(name), data),
     encodingName: label => natives.encodingName(String(label)),
-    templatedObject(id, keys, proto) {
-      return natives.templateObject(proto, object => materialize(object, id, keys));
+    templatedObject(id, proto) {
+      return natives.templateObject(proto, object => resolver(object, id));
     },
     setTemplateResolver(resolve) { resolver = resolve; },
     parseURL: (text, base) => record(natives.parseURL(String(text), base === undefined ? undefined : String(base))),
@@ -241,7 +235,6 @@
       return value;
     },
     resolveInterface: resolve,
-    orderKeys,
   };
   if (shared.topAPI) input.topRealm = shared.topAPI;
   if (natives.createIframeWindow) input.createIframeWindow = () => natives.createIframeWindow();
@@ -265,18 +258,50 @@
     orderKeys(g, shared.shape.frame.freshKeys.slice(split));
     const names = shared.shape.frame.freshKeys.slice(0, split);
     lazy = new Map();
+    const toDelete = [];
     for (const name of names) {
-      if (name !== 'undefined') lazy.set(name, getOwnPropertyDescriptor(g, name));
+      if (name === 'undefined') continue;
+      const descriptor = getOwnPropertyDescriptor(g, name);
+      if (descriptor) {
+        lazy.set(name, descriptor);
+        toDelete.push(name);
+      } else if (api.lazyGlobals.has(name)) {
+        lazy.set(name, null);
+      }
     }
     const enumerate = enumerableOnly => {
-      if (enumerableOnly) return names.filter(name => lazy.has(name) && lazy.get(name).enumerable);
+      if (enumerableOnly) return names.filter(name => lazy.has(name) &&
+        (lazy.get(name)?.enumerable ?? api.lazyGlobals.get(name)?.f?.includes('e')));
       const result = names.filter(name => name === 'undefined' || lazy.has(name));
       resolve('globalThis');
       return result;
     };
-    natives.lazyGlobals(resolve, enumerate, names.filter(name => name !== 'undefined'));
+    natives.lazyGlobals(resolve, enumerate, toDelete);
+  } else if (realmName === 'top') {
+    const topOrder = shared.shape.top.global.map(entry => entry.n).filter(name => !/^\d+$/.test(name) && !name.startsWith('@@'));
+    const hasOwn = Object.prototype.hasOwnProperty;
+    const resolveTop = name => {
+      const spec = api.lazyGlobals.get(name);
+      if (!spec) return false;
+      api.lazyGlobals.delete(name);
+      const descriptor = api.buildGlobal(spec);
+      if (!descriptor) return false;
+      defineProperty(g, name, descriptor);
+      return true;
+    };
+    const enumerateTop = enumerableOnly => {
+      const keys = [];
+      for (let index = 0; hasOwn.call(g, String(index)); index++) keys.push(String(index));
+      for (const name of topOrder) {
+        const spec = api.lazyGlobals.get(name);
+        if (spec ? !enumerableOnly || spec.f.includes('e') :
+          enumerableOnly ? getOwnPropertyDescriptor(g, name)?.enumerable : hasOwn.call(g, name)) keys.push(name);
+      }
+      return keys;
+    };
+    natives.lazyGlobals(resolveTop, enumerateTop, []);
+    shared.topAPI = api;
   }
-  if (realmName === 'top') shared.topAPI = api;
   shared.notifiers.set(g, api.reportRejection);
   shared.reporters.set(g, api.reportException);
   const queue = shared.rejections;
@@ -328,10 +353,6 @@
     reportMicrotask(global, error) {
       const report = shared.reporters.get(global);
       if (report) report(error);
-    },
-    // orderGlobal 按采集时顶层页面的全局键顺序重排顶层全局对象，解释器定义的 botguard 落入其槽位
-    orderGlobal() {
-      orderKeys(g, shared.shape.top.global.map(entry => entry.n));
     },
   };
 })

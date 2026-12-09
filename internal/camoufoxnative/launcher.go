@@ -554,6 +554,8 @@ func firefoxPreferences(proxyValue, bypass string) (map[string]any, error) {
 		"devtools.chrome.enabled":           true,
 		"devtools.debugger.remote-enabled":  true,
 		"browser.shell.checkDefaultBrowser": false,
+		"browser.startup.page":              0,
+		"browser.startup.homepage":          "about:blank",
 		"webgl.force-enabled":               true,
 		// extensions.webextensions.remote 为 false 时内置扩展在主进程运行，不单独启动扩展进程
 		"extensions.webextensions.remote": false,

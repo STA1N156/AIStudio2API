@@ -92,3 +92,68 @@ func TestPublic400Messages(t *testing.T) {
 		t.Fatalf("unmatched error changed: %q", got)
 	}
 }
+
+func TestPublicErrorIdentity(t *testing.T) {
+	cases := []struct {
+		err  error
+		want string
+	}{
+		{&aistudio.ModelAccessError{Model: "example", AccessModes: []int64{3}}, "当前没有符合权益的账户"},
+		{errors.New("Google 已限制该账户使用 AI Studio"), "当前没有符合权益的账户"},
+		{errors.New("Google 要求先验证该账户才能继续使用 Gemini API，在官网完成账户验证"), "当前没有符合权益的账户"},
+		{&aistudio.RPCError{StatusCode: 403, Message: "Your account must be verified before it can continue using the Gemini API."}, "当前没有符合权益的账户"},
+		{errors.New("AI Studio GenerateContent 中断（已接收 3 帧）: unexpected EOF"), "GenerateContent 中断（已接收 3 帧）: unexpected EOF"},
+		{fmt.Errorf("%w: example", aistudio.ErrModelNotFound), "实时目录中没有请求模型: example"},
+		{errors.New("会话页面载入没有取得 GetLoggingContext、GetAiStudioBenefitTier 与 ListModels 的响应"), "上游服务初始化失败，请稍后重试"},
+		{errors.New("准备 fresh WAA proof: 初始化 WAA program: out of memory"), "请求准备失败，请稍后重试"},
+		{errors.New("Camoufox runtime failed"), "请求准备失败，请稍后重试"},
+		{errors.New("SpiderMonkey initialization failed"), "请求准备失败，请稍后重试"},
+	}
+	for _, test := range cases {
+		original, status := test.err.Error(), statusFromError(test.err)
+		for _, write := range []func(http.ResponseWriter, error){writeOpenAIRequestError, writeAnthropicRequestError, writeGeminiRequestError, writeOpenAISSEError} {
+			w := httptest.NewRecorder()
+			write(w, test.err)
+			if body := w.Body.String(); strings.Contains(body, "AI Studio") || !strings.Contains(body, test.want) {
+				t.Fatalf("unexpected public error: %s", body)
+			}
+		}
+		for _, message := range []string{
+			geminiErrorPayload(test.err, 0)["message"].(string),
+			interactionErrorEvent(test.err, "event-1")["error"].(map[string]any)["message"].(string),
+			bidiErrorMessage(test.err).Error,
+			responsesError(test.err)["message"].(string),
+		} {
+			if strings.Contains(message, "AI Studio") || !strings.Contains(message, test.want) {
+				t.Fatalf("unexpected streaming error: %s", message)
+			}
+		}
+		if test.err.Error() != original || statusFromError(test.err) != status {
+			t.Fatal("internal error or status changed")
+		}
+	}
+
+	raw := []byte(`{"error":{"code":502,"message":"AI Studio failed","details":[{"message":"准备 fresh WAA proof: internal failure"}],"metadata":{"source":"GetAiStudioBenefitTier"}}}`)
+	rpc := &aistudio.RPCError{StatusCode: 502, Message: "AI Studio failed", ResponseBody: raw}
+	payload, ok := upstreamErrorPayload(rpc)
+	if !ok {
+		t.Fatal("missing upstream payload")
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil || strings.Contains(string(encoded), "AI Studio") || strings.Contains(string(encoded), "WAA") || strings.Contains(string(encoded), "GetAiStudioBenefitTier") {
+		t.Fatalf("upstream details expose identity: %s (%v)", encoded, err)
+	}
+	if string(rpc.ResponseBody) != string(raw) {
+		t.Fatal("original upstream body changed")
+	}
+	rpc.ResponseBody = nil
+	rpc.Metadata = map[string]string{"source": "WAA proof"}
+	payload, ok = upstreamErrorPayload(rpc)
+	if !ok {
+		t.Fatal("missing fallback upstream payload")
+	}
+	encoded, err = json.Marshal(payload)
+	if err != nil || strings.Contains(string(encoded), "WAA") || rpc.Metadata["source"] != "WAA proof" {
+		t.Fatalf("fallback did not preserve internal metadata: %s (%v)", encoded, err)
+	}
+}

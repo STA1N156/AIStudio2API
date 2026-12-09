@@ -84,9 +84,13 @@ func Installed() bool {
 
 // installedExecutable 在运行目录、可执行文件旁与系统缓存中查找已安装的 Camoufox
 func installedExecutable(ctx context.Context, name string) (string, bool) {
-	candidates := []string{filepath.Join("runtime", "camoufox", name)}
+	candidates := []string{
+		filepath.Join("runtime", camoufoxInstallDirectory, name),
+		filepath.Join("runtime", "camoufox", name),
+	}
 	if executable, executableErr := os.Executable(); executableErr == nil {
-		candidates = append(candidates, filepath.Join(filepath.Dir(executable), "runtime", "camoufox", name))
+		runtimePath := filepath.Join(filepath.Dir(executable), "runtime")
+		candidates = append(candidates, filepath.Join(runtimePath, camoufoxInstallDirectory, name), filepath.Join(runtimePath, "camoufox", name))
 	}
 	if runtime.GOOS == "windows" {
 		if localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localAppData != "" {

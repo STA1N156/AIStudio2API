@@ -108,12 +108,16 @@ async function loadModels(): Promise<void> {
   loading.models = models.value.length === 0
   errors.models = ''
   try {
-    models.value = await api.models()
+    models.value = normalizeModels(await api.models())
   } catch (error) {
     errors.models = errorText(error)
   } finally {
     loading.models = false
   }
+}
+
+function normalizeModels(items: Model[]): Model[] {
+  return items.map((model) => ({ ...model, methods: model.methods ?? [] }))
 }
 
 async function loadCooldowns(): Promise<void> {
@@ -344,7 +348,7 @@ function handleAdminEvent(event: AdminEvent): void {
     return
   }
   if (event.type === 'models') {
-    models.value = event.data.models
+    models.value = normalizeModels(event.data.models)
     return
   }
   if (event.type === 'cooldowns') {

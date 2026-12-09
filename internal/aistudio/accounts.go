@@ -869,6 +869,9 @@ func (p *AccountPool) CatalogModels(models []Model) []Model {
 	defer p.mu.Unlock()
 	catalog := make([]Model, len(models))
 	for index, model := range models {
+		if model.Methods == nil {
+			model.Methods = []string{}
+		}
 		model.Channels = p.modelChannelsLocked(model, false)
 		model.AllowedTiers = p.allowedModelTiersLocked(model.ID)
 		catalog[index] = model

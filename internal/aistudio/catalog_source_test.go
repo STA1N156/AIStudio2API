@@ -2,10 +2,38 @@ package aistudio
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
 )
+
+func TestCatalogSerializesMissingMethodsAsArray(t *testing.T) {
+	pool := NewAccountPool(nil, 1)
+	catalog := pool.CatalogModels([]Model{
+		{ID: "genie-4"},
+		{ID: "flash", Methods: []string{"generateContent"}},
+	})
+	data, err := json.Marshal(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded []struct {
+		ID      string
+		Methods []string
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	for _, model := range decoded {
+		if model.ID == "genie-4" && (model.Methods == nil || len(model.Methods) != 0) {
+			t.Fatalf("missing methods must be an empty array: %s", data)
+		}
+		if model.ID == "flash" && (len(model.Methods) != 1 || model.Methods[0] != "generateContent") {
+			t.Fatalf("supported methods changed: %s", data)
+		}
+	}
+}
 
 func TestSingleCatalogSourceAndFailover(t *testing.T) {
 	accounts := []*Account{

@@ -16,6 +16,7 @@ import type {
   PairingToken,
   PathListing,
   Model,
+  ModelQuotaWeights,
   SystemInstructionPreset,
   Cooldown,
   RequestBody,
@@ -233,6 +234,13 @@ export const api = {
       method: 'PUT',
       body: jsonBody(config),
     }),
+  saveModelQuotaWeights: async (model: string, weights: ModelQuotaWeights) =>
+    (
+      await requestJSON<{ model_quota_weights: Record<string, ModelQuotaWeights> }>(
+        '/api/models/quota-weights',
+        { method: 'PUT', body: jsonBody({ model, ...weights }) },
+      )
+    ).model_quota_weights,
   clearCooldown: (accountID: string, scope: string) =>
     requestCommand(
       `/api/accounts/${encodeURIComponent(accountID)}/cooldowns/${encodeURIComponent(scope)}`,

@@ -374,8 +374,14 @@ export interface PathListing {
   entries: { name: string; path: string; dir: boolean }[]
 }
 
+export interface ModelQuotaWeights {
+  pro: number
+  ultra: number
+}
+
 export interface ServiceConfig {
   model_tiers?: Record<string, string[]>
+  model_quota_weights?: Record<string, ModelQuotaWeights>
   empty_output_error: boolean
   log_console: boolean
   auto_start: boolean

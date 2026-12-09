@@ -97,6 +97,7 @@ func cachePreferences(directory string) map[string]any {
 		"browser.cache.disk.parent_directory":   directory,
 		"browser.cache.disk.smart_size.enabled": false,
 		"browser.cache.disk.capacity":           accountCacheCapacityKB,
+		"browser.cache.memory.enable":           false,
 		// browser.cache.jsbc_compression_level 为写入缓存的 JS 字节码的 zlib 压缩级别
 		"browser.cache.jsbc_compression_level": 1,
 	}

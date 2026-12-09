@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import MobileNavigationButton from './MobileNavigationButton.vue'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { parseAccountBindings } from '@/accountBindings'
 import { api } from '@/api'
 import { channelLabelKey, useI18n, type TranslationKey } from '@/i18n'
 import { priceLines } from '@/playground/catalog'
-import type { Account, Model, ServiceConfig, UpstreamChannel } from '@/types'
+import { defaultQuotaWeights, maxQuotaWeight, quotaModelID } from '@/quotaWeights'
+import type { Account, Model, ModelQuotaWeights, ServiceConfig, UpstreamChannel } from '@/types'
 import { useQueryText } from '@/url'
 import DetailDialog from './DetailDialog.vue'
 import FilterMenu from './FilterMenu.vue'
@@ -30,6 +31,52 @@ const selectedMethod = useQueryText('method')
 const detail = ref<Model | null>(null)
 const saving = ref(false)
 const accountTiers = ['Ultra', 'Pro', 'Free']
+
+const currentWeights = computed(
+  () =>
+    props.config?.model_quota_weights?.[quotaModelID(detail.value?.id ?? '')] ??
+    defaultQuotaWeights,
+)
+const quotaDraft = ref<ModelQuotaWeights>({ ...defaultQuotaWeights })
+watch([detail, () => currentWeights.value.pro, () => currentWeights.value.ultra], () => {
+  quotaDraft.value = { ...currentWeights.value }
+})
+const quotaChanged = computed(
+  () =>
+    quotaDraft.value.pro !== currentWeights.value.pro ||
+    quotaDraft.value.ultra !== currentWeights.value.ultra,
+)
+const quotaDraftValid = computed(() => {
+  const { pro, ultra } = quotaDraft.value
+  return [pro, ultra].every(
+    (weight) => Number.isFinite(weight) && weight > 0 && weight <= maxQuotaWeight,
+  )
+})
+const quotaLocked = computed(
+  () => props.config === null || props.config.environment.includes('MODEL_QUOTA_WEIGHTS'),
+)
+
+async function saveQuotaWeights(): Promise<void> {
+  if (
+    !detail.value ||
+    !props.config ||
+    quotaLocked.value ||
+    !quotaChanged.value ||
+    !quotaDraftValid.value ||
+    saving.value
+  )
+    return
+  saving.value = true
+  try {
+    const weights = await api.saveModelQuotaWeights(quotaModelID(detail.value.id), quotaDraft.value)
+    emit('saved', { ...props.config, model_quota_weights: weights })
+    emit('notice', t('models.quotaWeightsSaved'), 'success')
+  } catch (error) {
+    emit('notice', errorText(error), 'error')
+  } finally {
+    saving.value = false
+  }
+}
 
 function allowedTiers(model: Model): string[] {
   return props.config?.model_tiers?.[model.id] ?? model.allowed_tiers ?? accountTiers
@@ -422,6 +469,44 @@ function modelSummary(model: Model): string {
             <span :title="tier === 'Ultra' ? '包含 Ultra Lite' : tier">{{ tier }}</span>
           </label>
         </fieldset>
+        <form class="border-b border-line pb-4" @submit.prevent="saveQuotaWeights">
+          <fieldset :disabled="saving || quotaLocked">
+            <legend class="mb-2 text-xs text-gray-400">{{ t('models.quotaWeights') }}</legend>
+            <div class="flex flex-wrap items-end gap-3">
+              <label
+                v-for="tier in ['ultra', 'pro'] as const"
+                :key="tier"
+                class="grid gap-1 text-xs text-gray-300"
+              >
+                {{ tier === 'ultra' ? 'Ultra' : 'Pro' }}
+                <input
+                  v-model.number="quotaDraft[tier]"
+                  type="number"
+                  inputmode="decimal"
+                  min="0"
+                  :max="maxQuotaWeight"
+                  step="any"
+                  required
+                  class="h-8 w-24 rounded border border-line bg-canvas px-2 text-sm tabular-nums text-gray-100 disabled:opacity-60"
+                />
+              </label>
+              <div class="grid gap-1 text-xs text-gray-300">
+                <span>Free</span>
+                <span
+                  class="flex h-8 w-12 items-center rounded border border-line bg-raised px-2 text-sm tabular-nums"
+                  >1</span
+                >
+              </div>
+              <button
+                type="submit"
+                :disabled="!quotaChanged || !quotaDraftValid"
+                class="h-8 rounded border border-line bg-raised px-3 text-xs font-medium text-gray-200 hover:bg-line disabled:opacity-50"
+              >
+                {{ t('common.save') }}
+              </button>
+            </div>
+          </fieldset>
+        </form>
         <div
           v-if="detail.details?.alias || modelSummary(detail) || detail.details?.docs_url"
           class="space-y-1 text-xs leading-5 [overflow-wrap:anywhere]"

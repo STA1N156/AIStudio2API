@@ -512,6 +512,8 @@ export const messages: Record<TranslationKey, string> = {
   'models.accountsSaved': 'Accounts saved and in effect',
   'models.channelAll': 'All channels',
   'models.channelSaved': 'Channel saved and in effect',
+  'models.quotaWeights': 'Quota weights',
+  'models.quotaWeightsSaved': 'Quota weights saved',
   'settings.activeValue': 'Active',
   'settings.previewFallback':
     '{configured} is in use or unavailable, so the preview service uses {active}',

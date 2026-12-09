@@ -46,12 +46,13 @@ var firefoxShapeJSON = sync.OnceValues(func() (string, error) {
 	return string(data), err
 })
 
-// shapeTable 是进程内准备一次、各 VM 共用的只读形状表：parts 为把 defaults 换成空对象、各接口的 pr 换成成员名与种类 pk 后在 Closure 监听表全局名处切开的各段，各 VM 以自己的随机名拼回；defaults 与 members 为各接口默认值与原型成员的 JSON，names 为 defaults 的接口名按原顺序的 JSON 数组，各 VM 只在首次读取某接口的这两项时解析它
+// shapeTable keeps interface definitions shared until a VM first uses them.
 type shapeTable struct {
 	parts    []string
 	names    string
 	defaults map[string]string
 	members  map[string]string
+	ifaces   map[string]string
 }
 
 // firefoxShape 从内嵌的 Firefox 形状表准备 shapeTable
@@ -60,7 +61,7 @@ var firefoxShape = sync.OnceValues(func() (*shapeTable, error) {
 	if err != nil {
 		return nil, err
 	}
-	table := &shapeTable{defaults: map[string]string{}, members: map[string]string{}}
+	table := &shapeTable{defaults: map[string]string{}, members: map[string]string{}, ifaces: map[string]string{}}
 	var text strings.Builder
 	last := 0
 	decoder := json.NewDecoder(strings.NewReader(shape))
@@ -122,41 +123,60 @@ func (table *shapeTable) splitDefaults(value json.RawMessage) error {
 	return err
 }
 
-// splitMembers 把接口表中各接口的 pr 按接口名移入 members，原处换成成员名与种类的 pk，有 entries 成对迭代器的接口记 pi，返回改写后的接口表 JSON
+// splitMembers leaves only the interface relationships and iterator names in each VM's initial shape.
 func (table *shapeTable) splitMembers(value json.RawMessage) (string, error) {
-	var interfaces []map[string]json.RawMessage
+	var interfaces []struct {
+		Name        string          `json:"n"`
+		Canonical   string          `json:"cn"`
+		Parent      string          `json:"p"`
+		ProtoParent string          `json:"pp"`
+		Writable    bool            `json:"pw"`
+		Length      int             `json:"l"`
+		Call        string          `json:"call"`
+		Construct   string          `json:"construct"`
+		Static      json.RawMessage `json:"st"`
+		Members     json.RawMessage `json:"pr,omitempty"`
+	}
 	if err := json.Unmarshal(value, &interfaces); err != nil {
 		return "", err
 	}
-	for _, info := range interfaces {
-		var name string
-		if err := json.Unmarshal(info["n"], &name); err != nil {
-			return "", err
+	index := struct {
+		Parents map[string]string `json:"parents"`
+		Aliases map[string]string `json:"aliases"`
+		Pairs   []string          `json:"pairs"`
+	}{make(map[string]string), make(map[string]string), []string{}}
+	for _, meta := range interfaces {
+		if meta.Name != meta.Canonical {
+			index.Aliases[meta.Name] = meta.Canonical
+			continue
 		}
+		parent := meta.Parent
+		if _, ok := index.Parents[meta.ProtoParent]; ok && meta.ProtoParent != "Object" {
+			parent = meta.ProtoParent
+		}
+		index.Parents[meta.Name] = parent
 		var members []struct {
 			N  string `json:"n"`
-			K  string `json:"k"`
 			Fn string `json:"fn"`
 		}
-		if err := json.Unmarshal(info["pr"], &members); err != nil {
+		if err := json.Unmarshal(meta.Members, &members); err != nil {
 			return "", err
 		}
-		keys := make([][2]string, len(members))
-		for index, member := range members {
-			keys[index] = [2]string{member.N, member.K}
+		for _, member := range members {
 			if member.N == "@@iterator" && member.Fn == "entries" {
-				info["pi"] = json.RawMessage("true")
+				index.Pairs = append(index.Pairs, meta.Name)
+				break
 			}
 		}
-		encoded, err := json.Marshal(keys)
+		table.members[meta.Name] = string(meta.Members)
+		meta.Members = nil
+		encoded, err := json.Marshal(meta)
 		if err != nil {
 			return "", err
 		}
-		table.members[name] = string(info["pr"])
-		info["pk"] = encoded
-		delete(info, "pr")
+		table.ifaces[meta.Name] = string(encoded)
 	}
-	encoded, err := json.Marshal(interfaces)
+	encoded, err := json.Marshal(index)
 	return string(encoded), err
 }
 
@@ -235,7 +255,6 @@ const hostJavaScript = `
   domAPI = input.installDOM(input.shape, input.profile, {
     markNative,
     brands: input.brands,
-    interfaceParents: input.interfaceParents,
     isA: input.isA,
     brandCheck: input.brandCheck,
     exposed: input.exposed,
@@ -268,7 +287,6 @@ const hostJavaScript = `
     loadImage: input.loadImage,
     loadFrame: input.loadFrame,
     resolveInterface: input.resolveInterface,
-    orderKeys: input.orderKeys,
   });
   return domAPI;
 })
@@ -280,7 +298,6 @@ type realmHost struct {
 	global   mozjs.Handle
 	dispatch mozjs.Handle
 	report   mozjs.Handle
-	order    mozjs.Handle
 }
 
 // agent 保存一个 SpiderMonkey 上下文内各 Realm 共享的宿主数据
@@ -498,9 +515,6 @@ func (state *agent) installRealm(name string, same mozjs.Handle) (*realmHost, er
 	if realm.report, err = handleOf(cx.Get(result, "report")); err != nil {
 		return nil, err
 	}
-	if realm.order, err = handleOf(cx.Get(result, "orderGlobal")); err != nil {
-		return nil, err
-	}
 	if state.shared == 0 {
 		if err := state.installAgent(result); err != nil {
 			return nil, err
@@ -653,8 +667,11 @@ func (state *agent) natives(realm *realmHost) map[string]hostNative {
 				return err
 			}
 			entries := shape.defaults
-			if call.ArgString(0) == "pr" {
+			switch call.ArgString(0) {
+			case "pr":
 				entries = shape.members
+			case "iface":
+				entries = shape.ifaces
 			}
 			call.Return(mozjs.String(entries[call.ArgString(1)]))
 			return nil

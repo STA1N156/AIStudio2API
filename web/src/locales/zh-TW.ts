@@ -494,6 +494,8 @@ export const messages: Record<TranslationKey, string> = {
   'models.accountsSaved': '帳號已儲存，立即生效',
   'models.channelAll': '全部通道',
   'models.channelSaved': '通道已儲存，立即生效',
+  'models.quotaWeights': '額度係數',
+  'models.quotaWeightsSaved': '額度係數已儲存',
   'settings.activeValue': '目前生效',
   'settings.previewFallback': '{configured} 已被佔用或無法使用，預覽服務已改用 {active}',
   'settings.pendingService': '已儲存的值會在下次啟動生成服務時生效',

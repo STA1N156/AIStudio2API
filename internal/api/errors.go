@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"slices"
@@ -297,10 +298,50 @@ func serverErrorPrefix(status int) string {
 	return ""
 }
 
-// public400Message 统一客户可见的指定 400 提示，保留内部错误供重试和诊断使用。
+// publicErrorText 只整理对外错误文案，保留内部错误供重试和诊断使用。
+func publicErrorText(message string) string {
+	if strings.Contains(message, "启用的账户都不具备") && strings.Contains(message, "需要") ||
+		strings.Contains(message, "Google 已限制该账户使用 AI Studio") ||
+		strings.Contains(message, "Google 要求先验证该账户才能继续使用 Gemini API") ||
+		strings.Contains(message, "Your account must be verified before it can continue using the Gemini API.") {
+		return "当前没有符合权益的账户"
+	}
+	if strings.Contains(message, "GetLoggingContext") || strings.Contains(message, "GetAiStudioBenefitTier") ||
+		strings.Contains(message, "会话页面载入") {
+		return "上游服务初始化失败，请稍后重试"
+	}
+	if strings.Contains(message, "WAA") || strings.Contains(message, "Camoufox") || strings.Contains(message, "SpiderMonkey") {
+		return "请求准备失败，请稍后重试"
+	}
+	message = strings.ReplaceAll(message, "AI Studio ", "")
+	return strings.TrimSpace(strings.ReplaceAll(message, "AI Studio", ""))
+}
+
+// publicErrorFields 同步清理上游错误详情，避免原文从嵌套字段漏出。
+func publicErrorFields(status int, value any) any {
+	switch value := value.(type) {
+	case string:
+		return public400Message(status, value)
+	case map[string]any:
+		for key, child := range value {
+			value[key] = publicErrorFields(status, child)
+		}
+	case map[string]string:
+		for key, child := range value {
+			value[key] = public400Message(status, child)
+		}
+	case []any:
+		for i, child := range value {
+			value[i] = publicErrorFields(status, child)
+		}
+	}
+	return value
+}
+
+// public400Message 统一客户可见的指定 400 提示。
 func public400Message(status int, message string) string {
 	if status != http.StatusBadRequest {
-		return message
+		return publicErrorText(message)
 	}
 	switch {
 	case strings.Contains(message, "AI Studio 因内容策略结束生成: PROHIBITED_CONTENT"),
@@ -318,7 +359,7 @@ func public400Message(status int, message string) string {
 		strings.Contains(message, "This request was blocked by Gemini's filters."):
 		return "请求含有敏感内容，被Google安全过滤器封锁，请切换抗截断模型以解决"
 	}
-	return message
+	return publicErrorText(message)
 }
 
 // publicErrorMessage 统一客户提示，在 5xx 错误原因前加官方英文开头。
@@ -483,13 +524,15 @@ func upstreamErrorPayload(err error) (map[string]any, bool) {
 					detail["message"] = public400Message(rpc.StatusCode, text)
 				}
 			}
+			publicErrorFields(rpc.StatusCode, payload)
 			return payload, true
 		}
 	}
 	detail := map[string]any{"code": statusFromError(err), "message": public400Message(rpc.StatusCode, message), "status": geminiErrorStatus(err)}
 	if len(rpc.Metadata) > 0 {
-		detail["details"] = []any{map[string]any{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "metadata": rpc.Metadata}}
+		detail["details"] = []any{map[string]any{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "metadata": maps.Clone(rpc.Metadata)}}
 	}
+	publicErrorFields(rpc.StatusCode, detail)
 	return map[string]any{"error": detail}, true
 }
 
@@ -534,7 +577,7 @@ func retryAfterSeconds(err error) int64 {
 func writeAdminError(w http.ResponseWriter, status int, code string, message string) {
 	writeJSON(w, status, map[string]any{"error": map[string]string{
 		"code":    code,
-		"message": message,
+		"message": publicErrorText(message),
 	}})
 }
 

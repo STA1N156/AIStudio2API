@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"reflect"
 	"slices"
@@ -398,6 +399,35 @@ func (manager *runtimeManager) UpdateModelTiers(ctx context.Context, model strin
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
 	return manager.current.admin.(api.ModelTierEditor).UpdateModelTiers(ctx, strings.TrimPrefix(model, antiTruncationPrefix), tiers)
+}
+
+// UpdateModelQuotaWeights writes display preferences without reapplying runtime settings.
+func (manager *runtimeManager) UpdateModelQuotaWeights(model string, weights config.ModelQuotaWeights) (map[string]config.ModelQuotaWeights, error) {
+	model = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(model), antiTruncationPrefix), "models/")
+	if model == "" || !weights.Valid() {
+		return nil, invalidConfigError(errors.New("模型不能为空，Pro 和 Ultra 系数必须大于 0 且不超过 1000000"))
+	}
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	cfg, err := config.Load(manager.configPath)
+	if err != nil {
+		return nil, err
+	}
+	if slices.Contains(cfg.Environment, "MODEL_QUOTA_WEIGHTS") {
+		return nil, invalidConfigError(errors.New("MODEL_QUOTA_WEIGHTS 由环境变量决定"))
+	}
+	if cfg.ModelQuotaWeights == nil {
+		cfg.ModelQuotaWeights = make(map[string]config.ModelQuotaWeights)
+	}
+	if weights.Pro == 1 && weights.Ultra == 1 {
+		delete(cfg.ModelQuotaWeights, model)
+	} else {
+		cfg.ModelQuotaWeights[model] = weights
+	}
+	if err := cfg.Save(manager.configPath); err != nil {
+		return nil, err
+	}
+	return cfg.ModelQuotaWeights, nil
 }
 
 // CountTokens 由当前生成服务计数

@@ -112,7 +112,7 @@ func (s *server) serveBidi(w http.ResponseWriter, r *http.Request, mode aistudio
 	request, inputModalities, err := bidiRequestFromSetup(mode, setup)
 	if err != nil {
 		SetAccessLogError(r.Context(), err)
-		_ = writeBidiJSON(connection, bidiServerMessage{Type: "error", Code: "invalid_request", Error: err.Error()})
+		_ = writeBidiJSON(connection, bidiServerMessage{Type: "error", Code: "invalid_request", Error: public400Message(http.StatusBadRequest, err.Error())})
 		_ = connection.Close()
 		return
 	}
@@ -392,7 +392,10 @@ func (s *server) writeBidiEvents(
 			if event.Err != nil {
 				SetAccessLogError(r.Context(), event.Err)
 				message = bidiErrorMessage(event.Err)
-				message.Raw = event.Raw
+				var detail any
+				if json.Unmarshal(event.Raw, &detail) == nil {
+					message.Raw, _ = json.Marshal(publicErrorFields(statusFromError(event.Err), detail))
+				}
 			}
 			if err := writeBidiJSON(connection, message); err != nil {
 				return
@@ -407,7 +410,7 @@ func (s *server) writeBidiEvents(
 }
 
 func bidiErrorMessage(err error) bidiServerMessage {
-	message := bidiServerMessage{Type: "error", Error: err.Error()}
+	message := bidiServerMessage{Type: "error", Error: public400Message(statusFromError(err), err.Error())}
 	var coded errorCodeProvider
 	switch {
 	case errors.Is(err, aistudio.ErrInvalidArgument):

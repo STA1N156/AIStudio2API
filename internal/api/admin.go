@@ -8,6 +8,7 @@ import (
 
 	"github.com/Mag1cFall/AIStudio2API/internal/aistudio"
 	"github.com/Mag1cFall/AIStudio2API/internal/camoufoxnative"
+	"github.com/Mag1cFall/AIStudio2API/internal/config"
 	"github.com/Mag1cFall/AIStudio2API/internal/egress"
 )
 
@@ -346,6 +347,8 @@ type RuntimeConfig struct {
 	MediaBaseURL              string               `json:"media_base_url"`
 	Environment               []string             `json:"environment"`
 	Invalid                   []InvalidConfigValue `json:"invalid"`
+
+	ModelQuotaWeights map[string]config.ModelQuotaWeights `json:"model_quota_weights,omitempty"`
 }
 
 // AdminCooldown 表示账户模型冷却
@@ -406,6 +409,7 @@ func (s *server) registerAdmin(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/logs", s.handleClearLogs)
 	mux.HandleFunc("GET /api/config", s.handleRuntimeConfig)
 	mux.HandleFunc("PUT /api/config", s.handleUpdateRuntimeConfig)
+	mux.HandleFunc("PUT /api/models/quota-weights", s.handleModelQuotaWeights)
 	mux.HandleFunc("GET /api/first-event-latency", s.handleFirstEventLatencies)
 	mux.HandleFunc("GET /api/cooldowns", s.handleCooldowns)
 	mux.HandleFunc("DELETE /api/accounts/{id}/cooldowns/{scope}", s.handleClearCooldown)
@@ -439,6 +443,32 @@ func (s *server) handleAdminModels(w http.ResponseWriter, r *http.Request) {
 
 type ModelTierEditor interface {
 	UpdateModelTiers(context.Context, string, []string) error
+}
+
+type ModelQuotaWeightEditor interface {
+	UpdateModelQuotaWeights(string, config.ModelQuotaWeights) (map[string]config.ModelQuotaWeights, error)
+}
+
+func (s *server) handleModelQuotaWeights(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Model string `json:"model"`
+		config.ModelQuotaWeights
+	}
+	if err := decodeJSON(r, &input); err != nil {
+		writeAdminError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	editor, ok := s.config.Admin.(ModelQuotaWeightEditor)
+	if !ok {
+		writeAdminError(w, http.StatusNotImplemented, "not_implemented", "模型额度系数设置不可用")
+		return
+	}
+	weights, err := editor.UpdateModelQuotaWeights(input.Model, input.ModelQuotaWeights)
+	if err != nil {
+		writeAdminUpstreamError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"model_quota_weights": weights})
 }
 
 func (s *server) handleModelTiers(w http.ResponseWriter, r *http.Request) {

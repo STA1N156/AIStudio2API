@@ -513,6 +513,8 @@ export const messages: Record<TranslationKey, string> = {
   'models.accountsSaved': '계정을 저장했고 바로 적용됩니다',
   'models.channelAll': '모든 채널',
   'models.channelSaved': '채널을 저장했고 바로 적용됩니다',
+  'models.quotaWeights': '할당량 가중치',
+  'models.quotaWeightsSaved': '할당량 가중치를 저장했습니다',
   'settings.activeValue': '현재 적용 값',
   'settings.previewFallback':
     '{configured} 주소가 사용 중이거나 사용할 수 없어 미리보기가 {active} 주소로 실행 중입니다',

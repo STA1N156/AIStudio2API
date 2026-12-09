@@ -18,7 +18,9 @@ import (
 	"time"
 )
 
-const camoufoxRelease = "158.0.1-beta.41"
+const camoufoxRelease = "159.0-beta.43"
+
+const camoufoxInstallDirectory = "camoufox-" + camoufoxRelease
 
 // downloadStallTimeout 是下载连续收不到数据即判定中断的时长
 const downloadStallTimeout = 30 * time.Second
@@ -316,7 +318,7 @@ func stallCause(ctx context.Context, err error) error {
 }
 
 func camoufoxInstallRoot() (string, error) {
-	root, err := filepath.Abs(filepath.Join("runtime", "camoufox"))
+	root, err := filepath.Abs(filepath.Join("runtime", camoufoxInstallDirectory))
 	if err != nil {
 		return "", fmt.Errorf("定位 Camoufox 目录: %w", err)
 	}
