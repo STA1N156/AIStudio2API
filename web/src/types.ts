@@ -29,7 +29,8 @@ export interface Account {
   egress: string
   locale: string
   timezone: string
-  models: string[]
+  models?: string[]
+  model_count?: number
   benefit_tier: string
   message: string
   // pairing_renewed_at 是远程添加的账户最近一次由原电脑续签的时间
@@ -574,6 +575,7 @@ export type AdminEvent =
   | { type: 'status'; data: ServiceStatus }
   | { type: 'log'; data: AdminLog }
   | { type: 'accounts'; data: { accounts: Account[] } }
+  | { type: 'account_updates'; data: Account[] }
   | { type: 'models'; data: { models: Model[] } }
   | { type: 'cooldowns'; data: Cooldown[] }
   | { type: 'account_tasks'; data: { tasks: AccountTask[] } }

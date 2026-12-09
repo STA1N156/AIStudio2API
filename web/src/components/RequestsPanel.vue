@@ -167,13 +167,9 @@ const {
   pages: cooldownPages,
   paged: pagedCooldowns,
 } = usePaged(cooldownGroups, pageSize)
-const quotaFormat = computed(
-  () => new Intl.NumberFormat(locale.value, { maximumFractionDigits: 2, useGrouping: false }),
-)
 const displayedCooldowns = computed(() =>
   pagedCooldowns.value.map((group) => {
     const weights = props.quotaWeights?.[quotaModelID(group.model)] ?? defaultQuotaWeights
-    const weighted = weights.pro !== 1 || weights.ultra !== 1
     const ultra = group.rows[0]!
     const pro = group.rows[1]!
     const quotaCooled = quotaUnits(
@@ -184,14 +180,11 @@ const displayedCooldowns = computed(() =>
     )
     const quotaTotal = quotaUnits(group.eligible, pro.total, ultra.total, weights)
     const percent = quotaTotal > 0 ? Math.min(100, (quotaCooled / quotaTotal) * 100) : 0
-    const format = quotaFormat.value
-    const counts = `${format.format(quotaCooled)} / ${format.format(quotaTotal)}`
     return {
       ...group,
       quotaCooled,
       quotaTotal,
       percent,
-      progressLabel: weighted ? `${counts} · ${format.format(percent)}%` : counts,
     }
   }),
 )
@@ -365,10 +358,8 @@ async function cancelRequest(request: RequestSummary): Promise<void> {
               <span class="min-w-0 flex-1 break-words text-sm text-gray-200">{{
                 group.model
               }}</span>
-              <span
-                class="max-w-[55%] shrink-0 text-right font-mono text-xs text-gray-400 [overflow-wrap:anywhere]"
-              >
-                {{ group.progressLabel }}
+              <span class="shrink-0 font-mono text-xs text-gray-400">
+                {{ group.accounts.size }} / {{ group.eligible }}
               </span>
               <UiIcon
                 name="chevronRight"
@@ -384,7 +375,6 @@ async function cancelRequest(request: RequestSummary): Promise<void> {
                 :aria-valuemin="0"
                 :aria-valuemax="group.quotaTotal || 1"
                 :aria-valuenow="group.quotaCooled"
-                :aria-valuetext="group.progressLabel"
                 class="h-1.5 overflow-hidden rounded-full bg-raised"
               >
                 <div

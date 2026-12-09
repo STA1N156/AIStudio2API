@@ -130,7 +130,7 @@ export const api = {
   updateStatus: (refresh = false) =>
     requestJSON<UpdateStatus>(refresh ? '/api/update?refresh=1' : '/api/update'),
   applyUpdate: () => requestJSON<UpdateStatus>('/api/update', { method: 'POST' }),
-  accounts: async () => (await requestJSON<AccountsResponse>('/api/accounts')).accounts,
+  accounts: async () => (await requestJSON<AccountsResponse>('/api/accounts?summary=1')).accounts,
   importAccounts: async (files: File[]) => {
     const body = new FormData()
     for (const file of files) body.append('files', file)
@@ -276,7 +276,7 @@ export function openAdminEvents(
   onEvent: (event: AdminEvent) => void,
   onOpen: () => void,
 ): EventSource {
-  const source = new EventSource('/api/events')
+  const source = new EventSource('/api/events?summary=1')
   source.onopen = onOpen
   source.onerror = () => {
     void api

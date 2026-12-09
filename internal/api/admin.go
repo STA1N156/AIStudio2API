@@ -204,6 +204,28 @@ type AdminAccount struct {
 	ActiveRequests int `json:"active_requests"`
 }
 
+// AdminAccountSummary is the account table's compact, comparable row.
+type AdminAccountSummary struct {
+	ID               string `json:"id"`
+	Label            string `json:"label"`
+	Enabled          bool   `json:"enabled"`
+	State            string `json:"state"`
+	Proxy            string `json:"proxy"`
+	Egress           string `json:"egress"`
+	Locale           string `json:"locale"`
+	Timezone         string `json:"timezone"`
+	ModelCount       int    `json:"model_count"`
+	BenefitTier      string `json:"benefit_tier"`
+	Message          string `json:"message"`
+	PairingRenewedAt string `json:"pairing_renewed_at,omitempty"`
+	Transition       string `json:"transition,omitempty"`
+}
+
+type AdminSummarySource interface {
+	AccountSummaries(context.Context, bool) ([]AdminAccountSummary, error)
+	SummaryEvents(context.Context) (<-chan AdminEvent, error)
+}
+
 // AccountExit 表示一个账户出口代理的公网 IP 与按 IP 定位的国家、时区和语言，Proxy 为空时是直连，查询失败时 Error 为原因
 type AccountExit struct {
 	Proxy    string `json:"proxy"`
@@ -493,6 +515,15 @@ func (s *server) handleModelTiers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleAccounts(w http.ResponseWriter, r *http.Request) {
+	if source, ok := s.config.Admin.(AdminSummarySource); ok && r.URL.Query().Get("summary") == "1" {
+		accounts, err := source.AccountSummaries(r.Context(), true)
+		if err != nil {
+			writeAdminUpstreamError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string][]AdminAccountSummary{"accounts": accounts})
+		return
+	}
 	accounts, err := s.config.Admin.Accounts(r.Context())
 	if err != nil {
 		writeAdminUpstreamError(w, err)
@@ -672,7 +703,11 @@ func (s *server) handleCancelRequest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleAdminEvents(w http.ResponseWriter, r *http.Request) {
-	events, err := s.config.Admin.Events(r.Context())
+	eventsFor := s.config.Admin.Events
+	if source, ok := s.config.Admin.(AdminSummarySource); ok && r.URL.Query().Get("summary") == "1" {
+		eventsFor = source.SummaryEvents
+	}
+	events, err := eventsFor(r.Context())
 	if err != nil {
 		writeAdminUpstreamError(w, err)
 		return

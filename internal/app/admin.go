@@ -95,19 +95,13 @@ func newRuntimeAdmin(
 }
 
 func (admin *runtimeAdmin) Status(context.Context) (api.AdminStatus, error) {
-	counts := api.AdminAccountCounts{}
-	for _, account := range admin.pool.Status() {
-		counts.Total++
-		switch account.State {
-		case aistudio.AccountReady:
-			counts.Ready++
-		case aistudio.AccountBusy:
-			counts.Busy++
-		case aistudio.AccountCooldown:
-			counts.Cooldown++
-		case aistudio.AccountAuthRequired:
-			counts.AuthRequired++
-		}
+	states := admin.pool.AccountStateCounts()
+	counts := api.AdminAccountCounts{
+		Ready: states[aistudio.AccountReady], Busy: states[aistudio.AccountBusy],
+		Cooldown: states[aistudio.AccountCooldown], AuthRequired: states[aistudio.AccountAuthRequired],
+	}
+	for _, count := range states {
+		counts.Total += count
 	}
 	state := admin.service.State()
 	running := state == "RUNNING"
@@ -130,6 +124,22 @@ func (admin *runtimeAdmin) Accounts(context.Context) ([]api.AdminAccount, error)
 	accounts := make([]api.AdminAccount, 0, len(statuses))
 	for _, status := range statuses {
 		accounts = append(accounts, adminAccountDTO(status))
+	}
+	return accounts, nil
+}
+
+func (admin *runtimeAdmin) AccountSummaries(ctx context.Context, includePairing bool) ([]api.AdminAccountSummary, error) {
+	statuses := admin.pool.ListStatus()
+	accounts := make([]api.AdminAccountSummary, 0, len(statuses))
+	for _, status := range statuses {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		dto := accountStatusDTO(status)
+		if includePairing {
+			dto.PairingRenewedAt = pairingRenewedAt(status.Directory)
+		}
+		accounts = append(accounts, summarizeAccount(dto, status.ModelCount))
 	}
 	return accounts, nil
 }
@@ -1085,13 +1095,18 @@ func (admin *runtimeAdmin) loginRequest(account *aistudio.Account, directory str
 }
 
 func adminAccountDTO(status aistudio.AccountStatus) api.AdminAccount {
+	dto := accountStatusDTO(status)
+	dto.PairingRenewedAt = pairingRenewedAt(status.Directory)
+	return dto
+}
+
+func accountStatusDTO(status aistudio.AccountStatus) api.AdminAccount {
 	return api.AdminAccount{
 		DeniedModels: status.DeniedModels,
 		ID:           status.ID, Label: status.Label, Enabled: status.Enabled, State: string(status.State),
 		Proxy: status.Proxy, Egress: status.Egress, Locale: status.Locale, Timezone: status.Timezone,
 		Models: status.Models, BenefitTier: status.BenefitTier, Message: status.Message,
-		PairingRenewedAt: pairingRenewedAt(status.Directory),
-		Transition:       string(status.Transition), ActiveRequests: status.ActiveRequests,
+		Transition: string(status.Transition), ActiveRequests: status.ActiveRequests,
 	}
 }
 
@@ -1333,6 +1348,7 @@ type adminEventSource interface {
 	CatalogModels(context.Context) ([]aistudio.Model, error)
 	Status(context.Context) (api.AdminStatus, error)
 	Accounts(context.Context) ([]api.AdminAccount, error)
+	AccountSummaries(context.Context, bool) ([]api.AdminAccountSummary, error)
 	Cooldowns(context.Context) ([]api.AdminCooldown, error)
 }
 
@@ -1391,6 +1407,7 @@ func openAdminEvents(
 	lifecycle context.Context,
 	requests *requestRegistry,
 	source adminEventSource,
+	compact bool,
 ) (<-chan api.AdminEvent, error) {
 	eventCtx, cancel := context.WithCancel(ctx)
 	stopLifecycle := context.AfterFunc(lifecycle, cancel)
@@ -1407,7 +1424,7 @@ func openAdminEvents(
 		cancel()
 		return nil, err
 	}
-	accounts, err := source.Accounts(eventCtx)
+	accounts, err := accountEvent(eventCtx, source, compact, true)
 	if err != nil {
 		stopLifecycle()
 		cancel()
@@ -1424,7 +1441,7 @@ func openAdminEvents(
 		[]api.AdminEvent{
 			{Type: "status", Data: status},
 			{Type: "models", Data: map[string]any{"models": models}},
-			{Type: "accounts", Data: map[string]any{"accounts": accounts}},
+			accounts,
 		},
 		[]api.AdminEvent{{Type: "cooldowns", Data: cooldowns}},
 	)
@@ -1444,14 +1461,23 @@ func openAdminEvents(
 		}()
 		// sent 是本连接各类快照最近一次发出的内容，内容相同的快照跳过发送
 		sent := map[string][]byte{}
+		var summaries accountSummaryStream
 		send := func(event api.AdminEvent) bool {
-			switch event.Type {
-			case "status", "models", "accounts", "cooldowns":
-				encoded, err := json.Marshal(event.Data)
-				if err == nil && bytes.Equal(encoded, sent[event.Type]) {
+			if compact && event.Type == "accounts" {
+				var changed bool
+				event, changed = summaries.frame(event.Data)
+				if !changed {
 					return true
 				}
-				sent[event.Type] = encoded
+			} else {
+				switch event.Type {
+				case "status", "models", "accounts", "cooldowns":
+					encoded, err := json.Marshal(event.Data)
+					if err == nil && bytes.Equal(encoded, sent[event.Type]) {
+						return true
+					}
+					sent[event.Type] = encoded
+				}
 			}
 			select {
 			case events <- event:
@@ -1472,9 +1498,9 @@ func openAdminEvents(
 				return
 			}
 			if refreshTimer == nil {
-				refreshTimer = time.NewTimer(adminRequestRefreshLatency)
+				refreshTimer = time.NewTimer(adminStatePushInterval)
 			} else {
-				refreshTimer.Reset(adminRequestRefreshLatency)
+				refreshTimer.Reset(adminStatePushInterval)
 			}
 			refresh = refreshTimer.C
 		}
@@ -1496,7 +1522,7 @@ func openAdminEvents(
 				cooldownsChanged := refreshCooldowns
 				refreshAccounts = false
 				refreshCooldowns = false
-				updates, err := adminRequestStateUpdates(eventCtx, source, accountsChanged, cooldownsChanged)
+				updates, err := adminRequestStateUpdates(eventCtx, source, accountsChanged, cooldownsChanged, compact)
 				if err != nil {
 					return
 				}
@@ -1513,12 +1539,15 @@ func openAdminEvents(
 	return events, nil
 }
 
+const adminStatePushInterval = 800 * time.Millisecond
+
 // adminRequestStateUpdates 合并请求状态引起的管理页快照变化
 func adminRequestStateUpdates(
 	ctx context.Context,
 	source adminEventSource,
 	accountsChanged bool,
 	cooldownsChanged bool,
+	compact bool,
 ) ([]api.AdminEvent, error) {
 	status, err := source.Status(ctx)
 	if err != nil {
@@ -1526,11 +1555,11 @@ func adminRequestStateUpdates(
 	}
 	updates := []api.AdminEvent{{Type: "status", Data: status}}
 	if accountsChanged {
-		accounts, accountsErr := source.Accounts(ctx)
+		accounts, accountsErr := accountEvent(ctx, source, compact, false)
 		if accountsErr != nil {
 			return nil, accountsErr
 		}
-		updates = append(updates, api.AdminEvent{Type: "accounts", Data: map[string]any{"accounts": accounts}})
+		updates = append(updates, accounts)
 	}
 	if cooldownsChanged {
 		cooldowns, cooldownsErr := source.Cooldowns(ctx)

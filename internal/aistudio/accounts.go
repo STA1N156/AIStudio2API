@@ -373,6 +373,8 @@ type AccountStatus struct {
 	// HiddenDiscovered 表示账户目录同步时探测过官网隐藏模型，HiddenModels 是目录中的官网隐藏模型数
 	HiddenDiscovered bool `json:"-"`
 	HiddenModels     int  `json:"-"`
+
+	ModelCount int `json:"-"`
 }
 
 // AccountTransition 是账户启停的后台收尾阶段
@@ -506,8 +508,8 @@ type AccountPool struct {
 	// sessionCheck 以官网页面的方式打开 AI Studio 检查账户会话，为空时认证失败直接标记需要重新登录
 	sessionCheck func(context.Context, *Account) error
 	// sessions 合并同一账户并发的会话检查
-	sessions singleflight.Group
-	cooldownChecks singleflight.Group
+	sessions         singleflight.Group
+	cooldownChecks   singleflight.Group
 	confirmedCooling map[coolingScope]coolingDecision
 	// fileBindMu 串行化文件绑定，使公开文件名的重名检查与绑定成为一步
 	fileBindMu sync.Mutex
@@ -2793,54 +2795,82 @@ func (p *AccountPool) Status() []AccountStatus {
 	return p.Snapshot().Status()
 }
 
+func displayAccountState(account *Account, now time.Time) AccountState {
+	if !account.Config.Enabled {
+		return AccountDisabled
+	}
+	if account.State == AccountReady {
+		if account.exclusive || account.exclusiveWaiters > 0 || account.authRefreshers > 0 || account.active > 0 {
+			return AccountBusy
+		}
+		if _, active := accountCooldown(account, "", now); active {
+			return AccountCooldown
+		}
+	}
+	return account.State
+}
+
+func displayAccountStatus(account *Account, now time.Time) AccountStatus {
+	tier := account.BenefitTier.String()
+	message := account.stateMessage
+	if account.runtime.CatalogFingerprint == "" {
+		tier = "Unknown"
+	}
+	if message == "" && account.catalogErr != nil && (account.runtime.CatalogFingerprint == "" || errors.Is(account.catalogErr, camoufoxnative.ErrRegionNotSupported)) {
+		message = account.catalogErr.Error()
+	}
+	return AccountStatus{
+		ID: account.ID, Label: account.Config.Label, State: displayAccountState(account, now),
+		Enabled: account.Config.Enabled, Proxy: account.Config.Proxy, Egress: account.EffectiveProxy(""),
+		Locale: account.Config.Locale, Timezone: account.Config.Timezone, ModelCount: len(account.Models),
+		BenefitTier: tier, Message: message, Directory: account.Directory, Transition: account.transition,
+		ActiveRequests: account.active,
+	}
+}
+
+// ListStatus avoids sorting model lists and cloning cooldown maps for the account table.
+func (p *AccountPool) ListStatus() []AccountStatus {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := time.Now()
+	statuses := make([]AccountStatus, 0, len(p.accounts))
+	for _, account := range p.accounts {
+		if account != nil {
+			statuses = append(statuses, displayAccountStatus(account, now))
+		}
+	}
+	return statuses
+}
+
+func (p *AccountPool) AccountStateCounts() map[AccountState]int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := time.Now()
+	counts := make(map[AccountState]int, 7)
+	for _, account := range p.accounts {
+		if account != nil {
+			counts[displayAccountState(account, now)]++
+		}
+	}
+	return counts
+}
+
 func (view AccountPoolSnapshot) Status() []AccountStatus {
 	p := view.pool
 	now := time.Now()
 	statuses := make([]AccountStatus, 0, len(p.accounts))
 	for _, account := range p.accounts {
-		state := account.State
-		_, active := accountCooldown(account, "", now)
-		if !account.Config.Enabled {
-			state = AccountDisabled
-		} else if state == AccountReady && (account.exclusive || account.exclusiveWaiters > 0 || account.authRefreshers > 0 || account.active > 0) {
-			state = AccountBusy
-		} else if state == AccountReady && active {
-			state = AccountCooldown
-		}
 		models := make([]string, 0, len(account.Models))
 		for _, model := range account.Models {
 			models = append(models, model.ID)
 		}
 		sort.Strings(models)
-		tier := account.BenefitTier.String()
-		message := account.stateMessage
-		if account.runtime.CatalogFingerprint == "" {
-			tier = "Unknown"
-		}
-		if message == "" && account.catalogErr != nil && (account.runtime.CatalogFingerprint == "" || errors.Is(account.catalogErr, camoufoxnative.ErrRegionNotSupported)) {
-			message = account.catalogErr.Error()
-		}
-		status := AccountStatus{
-			ID:          account.ID,
-			Label:       account.Config.Label,
-			State:       state,
-			Enabled:     account.Config.Enabled,
-			Proxy:       account.Config.Proxy,
-			Egress:      account.EffectiveProxy(""),
-			Locale:      account.Config.Locale,
-			Timezone:    account.Config.Timezone,
-			Models:      models,
-			BenefitTier: tier,
-			Cooldowns:   account.runtime.Cooldowns,
-			Message:     message,
-			Directory:   account.Directory,
-
-			Transition:       account.transition,
-			ActiveRequests:   account.active,
-			CatalogSyncedAt:  account.catalogSyncedAt,
-			HiddenDiscovered: account.hiddenDiscovered,
-			HiddenModels:     len(account.hiddenModels),
-		}
+		status := displayAccountStatus(account, now)
+		status.Models = models
+		status.Cooldowns = account.runtime.Cooldowns
+		status.CatalogSyncedAt = account.catalogSyncedAt
+		status.HiddenDiscovered = account.hiddenDiscovered
+		status.HiddenModels = len(account.hiddenModels)
 		for modelID := range p.modelTiers {
 			if !p.modelTierAllowedLocked(account, modelID) {
 				if status.DeniedModels == nil {

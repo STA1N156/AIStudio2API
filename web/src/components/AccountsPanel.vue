@@ -13,6 +13,7 @@ import { api, ApiError } from '@/api'
 import { useDownloadProgress, waitsForCamoufox } from '@/camoufox'
 import { useI18n, type TranslationKey } from '@/i18n'
 import { usePaged } from '@/paging'
+import { useMediaQuery } from '@/playground/media-query'
 import type {
   Account,
   AccountDraft,
@@ -187,7 +188,7 @@ const stateTone: Record<AccountState, string> = {
 }
 // accountIconClass 是账户行图标按钮的样式
 const accountIconClass =
-  'flex size-7 items-center justify-center rounded text-gray-400 transition hover:bg-line disabled:opacity-50'
+  'flex size-9 items-center justify-center rounded text-gray-400 transition hover:bg-line disabled:opacity-50 md:size-7'
 // reasonClass 是查看失败原因的文字按钮样式
 const reasonClass =
   'shrink-0 text-xs text-gray-400 underline underline-offset-2 transition hover:text-gray-200'
@@ -203,6 +204,17 @@ function transitionText(account: Account): string {
 }
 
 const search = ref('')
+const searchTerm = ref('')
+watch(search, (value, _, onCleanup) => {
+  const term = value.trim().toLowerCase()
+  if (term === '') {
+    searchTerm.value = term
+    return
+  }
+  const timer = window.setTimeout(() => (searchTerm.value = term), 120)
+  onCleanup(() => window.clearTimeout(timer))
+})
+const wide = useMediaQuery('(min-width: 48rem)')
 const selectedState = ref('')
 const selectedTier = ref('')
 const states = computed(() =>
@@ -222,12 +234,17 @@ const tiers = computed(() =>
 
 // visibleAccounts 是邮箱检索与账户属性筛选的交集
 const visibleAccounts = computed(() => {
-  const needle = search.value.trim().toLowerCase()
+  const needle = searchTerm.value
+  const state = selectedState.value
+  const tier = selectedTier.value
+  if (needle === '' && state === '' && tier === '') return props.accounts
   return props.accounts.filter(
     (account) =>
-      (account.label.toLowerCase().includes(needle) || account.id.toLowerCase().includes(needle)) &&
-      (selectedState.value === '' || account.state === selectedState.value) &&
-      (selectedTier.value === '' || account.benefit_tier === selectedTier.value),
+      (state === '' || account.state === state) &&
+      (tier === '' || account.benefit_tier === tier) &&
+      (needle === '' ||
+        account.label.toLowerCase().includes(needle) ||
+        account.id.toLowerCase().includes(needle)),
   )
 })
 // 账户列表每页 50 条，检索或筛选变化时回到第一页
@@ -236,7 +253,7 @@ const {
   pages: accountPages,
   paged: pagedAccounts,
 } = usePaged(visibleAccounts, 50)
-watch([search, selectedState, selectedTier], () => (accountPage.value = 1))
+watch([searchTerm, selectedState, selectedTier], () => (accountPage.value = 1))
 const accountList = ref<HTMLElement>()
 // 翻页后列表回到顶部
 watch(accountPage, () => accountList.value?.scrollTo({ top: 0 }))
@@ -281,7 +298,7 @@ async function exportFiles(): Promise<void> {
 }
 // selectedAccounts 是当前筛选结果中已勾选的账户
 const selectedAccounts = computed(() =>
-  visibleAccounts.value.filter((account) => selected.has(account.id)),
+  selected.size === 0 ? [] : visibleAccounts.value.filter((account) => selected.has(account.id)),
 )
 const allSelected = computed(
   () =>
@@ -997,8 +1014,9 @@ async function refreshAccounts(accounts: Account[]): Promise<void> {
   refreshTotal.value = targets.length
   refreshDone.value = 0
   let failed = 0
+  let index = 0
   const worker = async (): Promise<void> => {
-    for (let account = targets.shift(); account; account = targets.shift()) {
+    for (let account = targets[index++]; account; account = targets[index++]) {
       queued.delete(account.id)
       await refreshOne(account.id).catch(() => failed++)
       refreshDone.value++
@@ -1441,19 +1459,21 @@ async function refreshAccounts(accounts: Account[]): Promise<void> {
             </div>
             <span class="shrink-0 text-xs text-gray-500 md:w-20"
               >{{ t('accounts.models') }}
-              {{ account.models.length === 0 ? '—' : account.models.length }}</span
+              {{ (account.model_count ?? account.models?.length) || '—' }}</span
             >
             <div
               class="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 md:w-36 lg:w-auto lg:min-w-36 lg:flex-nowrap lg:whitespace-nowrap"
             >
               <span class="grid text-xs">
-                <span
-                  v-for="(key, state) in stateKeys"
-                  :key="state"
-                  class="invisible border px-1.5 [grid-area:1/1] max-md:hidden"
-                  aria-hidden="true"
-                  >{{ t(key) }}</span
-                >
+                <template v-if="wide">
+                  <span
+                    v-for="(key, state) in stateKeys"
+                    :key="state"
+                    class="invisible border px-1.5 [grid-area:1/1] max-md:hidden"
+                    aria-hidden="true"
+                    >{{ t(key) }}</span
+                  >
+                </template>
                 <span
                   v-for="key in transitionKeys"
                   :key="key"
@@ -1476,13 +1496,15 @@ async function refreshAccounts(accounts: Account[]): Promise<void> {
                 >
               </span>
               <span class="grid text-xs">
-                <span
-                  v-for="key in reasonKeys"
-                  :key="key"
-                  aria-hidden="true"
-                  class="invisible [grid-area:1/1] max-lg:hidden"
-                  >{{ t(key) }}</span
-                >
+                <template v-if="wide">
+                  <span
+                    v-for="key in reasonKeys"
+                    :key="key"
+                    aria-hidden="true"
+                    class="invisible [grid-area:1/1] max-lg:hidden"
+                    >{{ t(key) }}</span
+                  >
+                </template>
                 <button
                   v-if="account.message"
                   type="button"

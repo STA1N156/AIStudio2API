@@ -32,6 +32,7 @@ type generationAdmin interface {
 	Status(context.Context) (api.AdminStatus, error)
 	CatalogModels(context.Context) ([]aistudio.Model, error)
 	Accounts(context.Context) ([]api.AdminAccount, error)
+	AccountSummaries(context.Context, bool) ([]api.AdminAccountSummary, error)
 	AccountExits(context.Context) ([]api.AccountExit, error)
 	CreateAccount(context.Context, api.AccountCreateInput, *camoufoxnative.LiveView) (api.AdminAccount, error)
 	ChromeImportProfiles(context.Context) ([]api.ChromeImportProfile, error)
@@ -592,6 +593,13 @@ func (manager *runtimeManager) Accounts(ctx context.Context) ([]api.AdminAccount
 	return manager.current.admin.Accounts(ctx)
 }
 
+func (manager *runtimeManager) AccountSummaries(ctx context.Context, includePairing bool) ([]api.AdminAccountSummary, error) {
+	manager.mu.RLock()
+	admin := manager.current.admin
+	manager.mu.RUnlock()
+	return admin.AccountSummaries(ctx, includePairing)
+}
+
 // AccountExits 查询当前生成服务各账户出口的公网 IP 与地理位置，查询期间不占用生成服务
 func (manager *runtimeManager) AccountExits(ctx context.Context) ([]api.AccountExit, error) {
 	manager.mu.RLock()
@@ -774,7 +782,11 @@ func (manager *runtimeManager) CancelRequest(ctx context.Context, id string) err
 
 // Events 创建生成服务实例切换期间持续可用的管理事件流
 func (manager *runtimeManager) Events(ctx context.Context) (<-chan api.AdminEvent, error) {
-	return openAdminEvents(ctx, manager.lifecycle, manager.requests, manager)
+	return openAdminEvents(ctx, manager.lifecycle, manager.requests, manager, false)
+}
+
+func (manager *runtimeManager) SummaryEvents(ctx context.Context) (<-chan api.AdminEvent, error) {
+	return openAdminEvents(ctx, manager.lifecycle, manager.requests, manager, true)
 }
 
 // RecordAccessStart 记录公开 API 请求开始

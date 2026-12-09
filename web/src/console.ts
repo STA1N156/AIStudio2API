@@ -44,13 +44,13 @@ const errors = reactive({ accounts: '', models: '', requests: '', cooldowns: '',
 // pendingDelete 为撤销时限内尚未提交的账户删除
 const pendingDelete = shallowRef<{ accounts: Account[]; timer: number } | null>(null)
 const deletingAccounts = ref(new Set<string>())
-const visibleAccounts = computed(() =>
-  accounts.value.filter(
-    (account) =>
-      !pendingDelete.value?.accounts.some((item) => item.id === account.id) &&
-      !deletingAccounts.value.has(account.id),
-  ),
-)
+const visibleAccounts = computed(() => {
+  const pending = pendingDelete.value
+  const deleting = deletingAccounts.value
+  if (!pending && deleting.size === 0) return accounts.value
+  const hidden = new Set(pending?.accounts.map((account) => account.id))
+  return accounts.value.filter((account) => !hidden.has(account.id) && !deleting.has(account.id))
+})
 
 // serviceState 为界面显示的生成服务状态
 const serviceState = computed<'unavailable' | 'running' | 'launching' | 'stopped'>(() => {
@@ -67,6 +67,9 @@ let consoleGeneration = 0
 let noticeTimer: number | undefined
 let pendingLogs: AdminLog[] = []
 let logFlushTimer: number | undefined
+let initialAccountsTimer: number | undefined
+const pendingRequests = new Map<string, RequestSummary>()
+let requestFlushTimer: number | undefined
 
 // showNotice 显示一次操作结果，成功提示 3.2 秒后关闭，错误提示保留到手动关闭或下一条提示
 function showNotice(message: string, tone: 'success' | 'error'): void {
@@ -95,10 +98,12 @@ async function loadStatus(): Promise<void> {
 async function loadAccounts(): Promise<void> {
   loading.accounts = accounts.value.length === 0
   errors.accounts = ''
+  const before = accounts.value
   try {
-    accounts.value = await api.accounts()
+    const snapshot = await api.accounts()
+    if (accounts.value === before) accounts.value = snapshot
   } catch (error) {
-    errors.accounts = errorText(error)
+    if (accounts.value === before) errors.accounts = errorText(error)
   } finally {
     loading.accounts = false
   }
@@ -138,7 +143,7 @@ async function loadRequests(): Promise<void> {
   const before = requests.value
   try {
     const snapshot = await api.requests()
-    if (requests.value === before) applyRequestSnapshot(snapshot)
+    if (requests.value === before && pendingRequests.size === 0) applyRequestSnapshot(snapshot)
   } catch (error) {
     errors.requests = errorText(error)
   } finally {
@@ -291,20 +296,24 @@ function applyRequestSnapshot(active: RequestSummary[]): void {
   requests.value = [...active, ...history]
 }
 
-// upsertRequest 返回替换同一请求或在开头加入新请求后的列表
-function upsertRequest(items: RequestSummary[], incoming: RequestSummary): RequestSummary[] {
-  const index = items.findIndex((item) => item.id === incoming.id)
-  if (index !== -1) {
-    const next = items.slice()
-    next[index] = incoming
-    return next
-  }
-  const next = [incoming, ...items]
-  for (let oldest = next.length - 1; next.length > requestHistoryLimit && oldest >= 0; oldest--) {
-    if (next[oldest]!.state !== 'queued' && next[oldest]!.state !== 'running')
-      next.splice(oldest, 1)
-  }
-  return next
+function activeRequest(request: RequestSummary): boolean {
+  return request.state === 'queued' || request.state === 'running'
+}
+
+function flushRequestUpdates(): void {
+  window.clearTimeout(requestFlushTimer)
+  requestFlushTimer = undefined
+  if (pendingRequests.size === 0) return
+  const existing = requests.value.map((request) => {
+    const updated = pendingRequests.get(request.id)
+    pendingRequests.delete(request.id)
+    return updated ?? request
+  })
+  const next = [...Array.from(pendingRequests.values()).reverse(), ...existing]
+  pendingRequests.clear()
+  let historySlots = requestHistoryLimit
+  for (const request of next) if (activeRequest(request)) historySlots--
+  requests.value = next.filter((request) => activeRequest(request) || historySlots-- > 0)
 }
 
 // updateAccount 用接口返回的账户替换列表中的同一账户
@@ -344,7 +353,16 @@ function handleAdminEvent(event: AdminEvent): void {
     return
   }
   if (event.type === 'accounts') {
+    window.clearTimeout(initialAccountsTimer)
+    initialAccountsTimer = undefined
     accounts.value = event.data.accounts
+    loading.accounts = false
+    errors.accounts = ''
+    return
+  }
+  if (event.type === 'account_updates') {
+    const changed = new Map(event.data.map((account) => [account.id, account]))
+    accounts.value = accounts.value.map((account) => changed.get(account.id) ?? account)
     return
   }
   if (event.type === 'models') {
@@ -360,32 +378,30 @@ function handleAdminEvent(event: AdminEvent): void {
     return
   }
   if (event.type === 'requests') {
+    flushRequestUpdates()
     applyRequestSnapshot(event.data)
     return
   }
-  requests.value = upsertRequest(requests.value, event.data)
+  pendingRequests.set(event.data.id, event.data)
+  if (requestFlushTimer === undefined)
+    requestFlushTimer = window.setTimeout(flushRequestUpdates, 150)
 }
 
 // startConsole 加载全部管理数据并订阅管理事件
 async function startConsole(): Promise<void> {
   const generation = ++consoleGeneration
   window.addEventListener('pagehide', flushDelete)
-  await Promise.all([
-    loadStatus(),
-    loadAccounts(),
-    loadModels(),
-    loadCooldowns(),
-    loadRequests(),
-    loadConfig(),
-  ])
+  eventConnection = openAdminEvents(handleAdminEvent, resetLogs)
+  // The stream already includes the initial account list. HTTP is a fallback for slow or blocked streams.
+  if (accounts.value.length === 0) {
+    initialAccountsTimer = window.setTimeout(() => void loadAccounts(), 2500)
+  }
+  await Promise.all([loadStatus(), loadModels(), loadCooldowns(), loadRequests(), loadConfig()])
   if (generation !== consoleGeneration) return
   api.updateStatus().then(
     (value) => (update.value = value),
     () => undefined,
   )
-  eventConnection = openAdminEvents(handleAdminEvent, () => {
-    resetLogs()
-  })
 }
 
 // stopConsole 关闭事件订阅并提交等待中的删除
@@ -394,6 +410,11 @@ function stopConsole(): void {
   eventConnection?.close()
   eventConnection = undefined
   window.clearTimeout(logFlushTimer)
+  window.clearTimeout(initialAccountsTimer)
+  initialAccountsTimer = undefined
+  window.clearTimeout(requestFlushTimer)
+  requestFlushTimer = undefined
+  pendingRequests.clear()
   window.clearTimeout(noticeTimer)
   notice.message = ''
   window.removeEventListener('pagehide', flushDelete)
