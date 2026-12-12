@@ -227,7 +227,7 @@ func (s *server) handleOpenAIModel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
-	var request chatRequest
+	request := chatRequest{StreamOptions: chatStreamOptions{IncludeUsage: true}}
 	if err := decodeJSON(r, &request); err != nil {
 		writeOpenAIError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return

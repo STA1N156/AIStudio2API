@@ -1865,6 +1865,26 @@ func (service *trackedService) Generate(ctx context.Context, request aistudio.Ge
 	api.SetAccessLogGenerationInput(ctx, request)
 	api.StartAccessLog(ctx)
 	request.Model = service.catalogModelID(ctx, request.Model)
+	if strings.HasPrefix(request.Model, "gemini-") && !strings.HasSuffix(request.Model, "-build") {
+		service.modelsMu.RLock()
+		for _, model := range service.models {
+			if model.ID != request.Model {
+				continue
+			}
+			caps := model.Capabilities
+			limit := model.OutputTokenLimit
+			if caps["output_continuation"] && !caps["interaction_stream"] {
+				limit = max(limit, model.InputTokenLimit)
+			}
+			if limit >= 65536 && caps["chat_model"] && !caps["image_route"] && !caps["speech_route"] &&
+				!caps["video_route"] && !caps["live_route"] && !caps["music_route"] && !caps["transcription_output"] {
+				request.Config.MaxOutputTokens = new(int64(65536))
+			}
+			break
+		}
+		service.modelsMu.RUnlock()
+		api.SetAccessLogGenerationConfig(ctx, request.Config)
+	}
 	requestCtx, cancel, err := service.dataRequestContext(ctx)
 	if err == nil && suffixErr != nil {
 		err = suffixErr

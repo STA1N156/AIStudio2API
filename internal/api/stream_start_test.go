@@ -115,6 +115,69 @@ func TestStreamStartFirstChunkContainsOutput(t *testing.T) {
 	}
 }
 
+func TestStreamUsageDefault(t *testing.T) {
+	for _, test := range []struct {
+		name, options string
+		wantUsage     bool
+	}{
+		{"omitted", "", true},
+		{"empty", `,"stream_options":{}`, true},
+		{"null", `,"stream_options":null`, true},
+		{"enabled", `,"stream_options":{"include_usage":true}`, true},
+		{"disabled", `,"stream_options":{"include_usage":false}`, false},
+	} {
+		for _, event := range []aistudio.Event{
+			{Kind: aistudio.EventText, Text: "reply"},
+			{Kind: aistudio.EventToolCall, Part: aistudio.Part{FunctionCall: &aistudio.FunctionCall{Name: "lookup", Arguments: json.RawMessage(`{"query":"hello"}`)}}},
+		} {
+			t.Run(test.name+"/"+string(event.Kind), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					s := &server{thoughtSignatures: newThoughtSignatureStore(), service: delayedStreamService{
+						event: event,
+						tail: []aistudio.Event{{Kind: aistudio.EventUsage, Usage: &aistudio.Usage{
+							InputTokens: 100, ToolTokens: 20, OutputTokens: 5, ReasoningTokens: 3, TotalTokens: 128,
+						}}},
+					}}
+					w := httptest.NewRecorder()
+					body := `{"model":"test","stream":true,"messages":[{"role":"user","content":"hello"}]` + test.options + `}`
+					s.handleChatCompletions(w, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body)))
+					if w.Code != http.StatusOK || !strings.HasSuffix(w.Body.String(), "data: [DONE]\n\n") {
+						t.Fatalf("stream did not finish normally: HTTP %d %s", w.Code, w.Body.String())
+					}
+					usageChunks := 0
+					for _, line := range strings.Split(w.Body.String(), "\n") {
+						data, ok := strings.CutPrefix(line, "data: ")
+						if !ok || data == "[DONE]" {
+							continue
+						}
+						var chunk struct {
+							Choices []json.RawMessage
+							Usage   *struct {
+								PromptTokens     int64 `json:"prompt_tokens"`
+								CompletionTokens int64 `json:"completion_tokens"`
+								TotalTokens      int64 `json:"total_tokens"`
+							}
+						}
+						if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+							t.Fatal(err)
+						}
+						if chunk.Usage == nil {
+							continue
+						}
+						usageChunks++
+						if len(chunk.Choices) != 0 || chunk.Usage.PromptTokens != 120 || chunk.Usage.CompletionTokens != 8 || chunk.Usage.TotalTokens != 128 {
+							t.Fatalf("incorrect final usage: %s", data)
+						}
+					}
+					if (usageChunks == 1) != test.wantUsage || usageChunks > 1 {
+						t.Fatalf("got %d usage chunks, want usage=%t", usageChunks, test.wantUsage)
+					}
+				})
+			})
+		}
+	}
+}
+
 func TestEmptyOutputReturns400(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
