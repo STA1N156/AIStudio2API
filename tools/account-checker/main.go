@@ -37,16 +37,24 @@ type accountConfig struct {
 
 type preparerProvider func(context.Context, string, string) (aistudio.ProtectedPreparer, error)
 
+var catalogOnly bool
+
 func (provider preparerProvider) Worker(ctx context.Context, id, model string) (aistudio.ProtectedPreparer, error) {
 	return provider(ctx, id, model)
 }
 
-func (provider preparerProvider) PageCatalog(ctx context.Context, id string, _ bool) (camoufoxnative.PageCatalog, error) {
+func (provider preparerProvider) PageCatalog(ctx context.Context, id string, reload bool) (camoufoxnative.PageCatalog, error) {
 	worker, err := provider(ctx, id, "")
 	if err != nil {
 		return camoufoxnative.PageCatalog{}, err
 	}
-	return worker.(*aistudio.NativeWorker).PageCatalog(), nil
+	native := worker.(*aistudio.NativeWorker)
+	if reload {
+		if err := native.Reload(ctx); err != nil {
+			return camoufoxnative.PageCatalog{}, err
+		}
+	}
+	return native.PageCatalog(), nil
 }
 
 type account struct {
@@ -350,6 +358,10 @@ func probe(ctx context.Context, item exportedAccount, model, fallbackProxy strin
 	if _, err = service.RefreshAccountModels(ctx, accounts[0].ID, false); err != nil {
 		return fail(err)
 	}
+	if catalogOnly {
+		out.Kind, out.Status = "ok", 200
+		return out
+	}
 	out.Stage = "generation"
 	limit := int64(128)
 	model, generationConfig, _ := aistudio.ApplyModelSuffix(model, aistudio.GenerationConfig{MaxOutputTokens: &limit, ReasoningEffort: "low"})
@@ -433,7 +445,23 @@ func run(ctx context.Context) error {
 	fallbackProxy := flag.String("proxy", "", "没有单账号代理时使用的备用代理")
 	remove := flag.Bool("delete", false, "检测后询问是否备份并删除已复核的 403/无资格账号")
 	output := flag.String("out", ".", "报告及备份保存目录")
+	stdinAccount := flag.Bool("stdin-account", false, "从标准输入读取单个账号，仅隔离测试，不保存备份或删除")
+	flag.BoolVar(&catalogOnly, "catalog-only", false, "只完成条款与目录同步，不发送生成请求")
 	flag.Parse()
+	if *stdinAccount {
+		var item exportedAccount
+		if err := json.NewDecoder(io.LimitReader(os.Stdin, 2<<20)).Decode(&item); err != nil {
+			return err
+		}
+		if item.Label == "" || len(item.StorageState.Cookies) == 0 || *timeout <= 0 {
+			return errors.New("缺少有效账号或测试超时")
+		}
+		proxy := item.Proxy
+		if proxy == "" {
+			proxy = *fallbackProxy
+		}
+		return json.NewEncoder(os.Stdout).Encode(probe(ctx, item, *model, proxy, *timeout))
+	}
 	u, err := url.Parse(strings.TrimRight(*base, "/"))
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
 		return errors.New("请用 -url 填写面板根地址，例如 https://example.com，不加 /v1")

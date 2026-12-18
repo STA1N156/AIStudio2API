@@ -46,6 +46,9 @@ var _ AppletProtectedTransport = (*WorkerProtectedTransport)(nil)
 // DoProtectedApplet 写入 fresh proof 后经账户的 WAA 运行时发送 Build 应用与云项目 RPC，页面输入框为空
 func (t *WorkerProtectedTransport) DoProtectedApplet(ctx context.Context, request AppletProtectedRequest, rpc RPCRequest) (*RPCResponse, error) {
 	selection := AccountSelection{ModelID: request.Model, Method: "generateContent", AccountID: rpc.AccountID}
+	if request.Model == "" {
+		selection.Method = ""
+	}
 	proof := ""
 	if request.Digest != "" {
 		lease, ok := AccountLeaseFromContext(ctx)

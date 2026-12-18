@@ -31,8 +31,16 @@ func (c *Client) ApplyPageCatalog(ctx context.Context, accountID string, page ca
 	if page.Logging == nil || page.Tier == nil || page.Models == nil {
 		return BenefitTierFree, nil, ErrIncompletePageCatalog
 	}
-	if err := c.acceptTerms(ctx, accountID, page.Logging); err != nil {
+	accepted, err := c.acceptTerms(ctx, accountID, page.Logging)
+	if err != nil {
 		return BenefitTierFree, nil, err
+	}
+	if accepted && c.pages != nil {
+		page, err = c.pages.PageCatalog(ctx, accountID, true)
+		if err != nil {
+			return BenefitTierFree, nil, err
+		}
+		return c.ApplyPageCatalog(ctx, accountID, page)
 	}
 	tier, err := decodeBenefitTier(page.Tier)
 	if err != nil {
@@ -49,30 +57,39 @@ func (c *Client) ApplyPageCatalog(ctx context.Context, accountID string, page ca
 }
 
 // acceptTerms 按页面载入时的 GetLoggingContext 响应在账户尚未同意条款时发送 AcceptTerms，并记下账户已同意
-func (c *Client) acceptTerms(ctx context.Context, accountID string, logging []byte) error {
+func (c *Client) acceptTerms(ctx context.Context, accountID string, logging []byte) (bool, error) {
 	c.termsMu.Lock()
 	_, accepted := c.termsAccepted[accountID]
 	c.termsMu.Unlock()
 	if accepted {
-		return nil
+		return false, nil
 	}
-	body, err := acceptTermsBody(logging)
+	body, binding, err := acceptTermsBody(logging)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if body != nil {
-		response, err := c.do(ctx, "AcceptTerms", accountID, "", body, false)
+		transport, ok := c.protected.(AppletProtectedTransport)
+		if !ok {
+			return false, fmt.Errorf("AI Studio 受保护传输不支持同意条款")
+		}
+		response, err := transport.DoProtectedApplet(ctx,
+			AppletProtectedRequest{Binding: binding, ProofField: 12},
+			newRPCRequest("AcceptTerms", accountID, "", body, false))
+		if err == nil {
+			response, err = validateRPCResponse("AcceptTerms", response)
+		}
 		if err != nil {
-			return err
+			return false, err
 		}
 		_, err = io.Copy(io.Discard, response.Body)
 		response.Body.Close()
 		if err != nil {
-			return fmt.Errorf("读取 AcceptTerms: %w", err)
+			return false, fmt.Errorf("读取 AcceptTerms: %w", err)
 		}
 	}
 	c.termsMu.Lock()
 	c.termsAccepted[accountID] = struct{}{}
 	c.termsMu.Unlock()
-	return nil
+	return body != nil, nil
 }
