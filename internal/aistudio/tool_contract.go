@@ -14,11 +14,12 @@ import (
 
 // toolContract 保存客户端显式要求的调用模式与参数约束
 type toolContract struct {
-	required   bool
-	parallel   *bool
-	names      map[string]bool
-	schemas    map[string]*jsonschema.Schema
-	serverSide bool
+	required     bool
+	parallel     *bool
+	names        map[string]bool
+	schemas      map[string]*jsonschema.Schema
+	serverSide   bool
+	textFallback bool
 }
 
 // prepareToolRequest 将工具选择与约束转换为共同生成请求
@@ -49,7 +50,7 @@ func prepareToolRequest(request GenerateRequest) (GenerateRequest, *toolContract
 			request.System = appendSystem(request.System, "\nNever read URLs on these domains or their subdomains: "+strings.Join(fetch.BlockedDomains, ", "))
 		}
 	}
-	contract := &toolContract{required: config.Mode == "required", parallel: config.ParallelCalls, names: map[string]bool{}, schemas: map[string]*jsonschema.Schema{}}
+	contract := &toolContract{required: config.Mode == "required", parallel: config.ParallelCalls, names: map[string]bool{}, schemas: map[string]*jsonschema.Schema{}, textFallback: request.InternalReplyTool}
 	if contract.parallel != nil && *contract.parallel || len(request.Tools.Functions) == 0 {
 		contract.parallel = nil
 	}
@@ -208,6 +209,7 @@ func (contract *toolContract) forward(ctx context.Context, source <-chan Event) 
 	go func() {
 		defer close(destination)
 		calls := 0
+		hasText, partialCall := false, false
 		serverSideUsed := false
 		failed := false
 		for event := range source {
@@ -215,6 +217,8 @@ func (contract *toolContract) forward(ctx context.Context, source <-chan Event) 
 				continue
 			}
 			var err error
+			hasText = hasText || event.Kind == EventText && event.HasOutput()
+			partialCall = partialCall || event.Kind == EventToolCallDelta
 			if event.Kind == EventGrounding || event.Kind == EventExecutableCode || event.Kind == EventCodeExecutionResult || event.Kind == EventServerToolCall {
 				serverSideUsed = true
 			}
@@ -241,7 +245,10 @@ func (contract *toolContract) forward(ctx context.Context, source <-chan Event) 
 				}
 			}
 			if event.Kind == EventFinish && contract.required && calls == 0 && !(contract.serverSide && serverSideUsed) {
-				err = RequiredToolCallError{}
+				// 仅内置回复工具接受正常结束的正文；未完成工具分片仍按缺失调用处理。
+				if !(contract.textFallback && hasText && !partialCall && (event.FinishReason == "stop" || event.FinishReason == "stop_sequence")) {
+					err = RequiredToolCallError{}
+				}
 			}
 			if err != nil {
 				event = Event{Kind: EventError, Err: err}

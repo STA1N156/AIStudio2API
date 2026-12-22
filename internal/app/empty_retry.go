@@ -146,6 +146,7 @@ func generateWithEmptyRetry(ctx context.Context, request aistudio.GenerateReques
 		for attempt := 0; attempt < 2; attempt++ {
 			var usage aistudio.Event
 			var finish *aistudio.Event
+			var failure *aistudio.Event
 			var whitespace []aistudio.Event
 			hasOutput := false
 			for {
@@ -167,6 +168,10 @@ func generateWithEmptyRetry(ctx context.Context, request aistudio.GenerateReques
 					finish = &event
 					continue
 				}
+				if event.Kind == aistudio.EventError {
+					failure = &event
+					break
+				}
 				hasOutput = hasOutput || event.HasOutput()
 				if !hasOutput && event.Kind == aistudio.EventText {
 					whitespace = append(whitespace, event)
@@ -180,7 +185,7 @@ func generateWithEmptyRetry(ctx context.Context, request aistudio.GenerateReques
 					}
 					whitespace = nil
 				}
-				if !send(event) || event.Kind == aistudio.EventError {
+				if !send(event) {
 					return
 				}
 			}
@@ -198,6 +203,13 @@ func generateWithEmptyRetry(ctx context.Context, request aistudio.GenerateReques
 				previous = &value
 			} else if previous != nil {
 				usage = aistudio.Event{Kind: aistudio.EventUsage, Usage: previous}
+			}
+			if failure != nil {
+				if usage.Usage != nil && !send(usage) {
+					return
+				}
+				send(*failure)
+				return
 			}
 			if finish != nil && !hasOutput && attempt == 0 && wrapLatestUserInput(&request) {
 				source, err = generate(ctx, request)

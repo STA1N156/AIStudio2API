@@ -178,6 +178,45 @@ func TestStreamUsageDefault(t *testing.T) {
 	}
 }
 
+func TestStreamErrorKeepsFinalUsage(t *testing.T) {
+	for _, test := range []struct {
+		name, options string
+		wantUsage     bool
+	}{
+		{"default", "", true},
+		{"disabled", `,"stream_options":{"include_usage":false}`, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := &server{thoughtSignatures: newThoughtSignatureStore(), service: delayedStreamService{
+					event: aistudio.Event{Kind: aistudio.EventText, Text: "visible reply"},
+					tail: []aistudio.Event{
+						{Kind: aistudio.EventUsage, Usage: &aistudio.Usage{InputTokens: 100, CachedTokens: 40, OutputTokens: 5, ReasoningTokens: 3, TotalTokens: 108}},
+						{Kind: aistudio.EventError, Err: errors.New("stream interrupted")},
+					},
+				}}
+				w := httptest.NewRecorder()
+				body := `{"model":"test","stream":true,"messages":[{"role":"user","content":"hello"}]` + test.options + `}`
+				s.handleChatCompletions(w, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body)))
+				data := w.Body.String()
+				if !strings.Contains(data, "visible reply") || !strings.Contains(data, "stream interrupted") || !strings.HasSuffix(data, "data: [DONE]\n\n") {
+					t.Fatalf("body or error lost: %s", data)
+				}
+				if strings.Contains(data, `"finish_reason":"stop"`) {
+					t.Fatal("real error reported as a successful finish")
+				}
+				usageAt := strings.Index(data, `"usage":{`)
+				if (usageAt >= 0) != test.wantUsage {
+					t.Fatalf("unexpected usage frame: %s", data)
+				}
+				if test.wantUsage && (usageAt > strings.Index(data, "stream interrupted") || !strings.Contains(data, `"cached_tokens":40`) || !strings.Contains(data, `"reasoning_tokens":3`) || !strings.Contains(data, `"total_tokens":108`)) {
+					t.Fatalf("final usage missing or after error: %s", data)
+				}
+			})
+		})
+	}
+}
+
 func TestEmptyOutputReturns400(t *testing.T) {
 	for _, stream := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {

@@ -1201,15 +1201,9 @@ func (s *server) streamChatCompletion(w http.ResponseWriter, r *http.Request, re
 		}
 		return result, write(index, finalDelta, &finish)
 	})
-	if err != nil {
-		choices.settle(r.Context())
-		if shouldWriteRequestError(r, err) {
-			writeOpenAISSEError(w, err)
-			_ = writeSSEText(w, "[DONE]")
-		}
-		return
+	if err == nil {
+		choices.record(r.Context(), results)
 	}
-	choices.record(r.Context(), results)
 	if usage := choicesUsage(results); request.StreamOptions.IncludeUsage && usage != nil {
 		chunk := map[string]any{
 			"id":      id,
@@ -1222,6 +1216,14 @@ func (s *server) streamChatCompletion(w http.ResponseWriter, r *http.Request, re
 		if err := writeSSE(w, "", officialOrder("chat", chunk)); err != nil {
 			return
 		}
+	}
+	if err != nil {
+		choices.settle(r.Context())
+		if shouldWriteRequestError(r, err) {
+			writeOpenAISSEError(w, err)
+			_ = writeSSEText(w, "[DONE]")
+		}
+		return
 	}
 	_ = writeSSEText(w, "[DONE]")
 }

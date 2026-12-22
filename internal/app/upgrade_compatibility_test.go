@@ -23,7 +23,7 @@ func TestUpgradePreservesAntiTruncationAndThinking(t *testing.T) {
 	if err != nil || model != "gemini-4-carbon" || cfg.ThinkingBudget == nil || *cfg.ThinkingBudget != budget {
 		t.Fatalf("client thinking setting changed: %s %+v %v", model, cfg, err)
 	}
-	if !request.Tools.ToolConfig.StreamReplyArguments || request.Tools.Functions[0].Name != replyToolName {
+	if !request.InternalReplyTool || !request.Tools.ToolConfig.StreamReplyArguments || request.Tools.Functions[0].Name != replyToolName {
 		t.Fatal("streaming anti-truncation tool missing")
 	}
 	for _, suffix := range []string{"-xhigh", "(8192)", "-medium", "-low"} {
@@ -66,7 +66,7 @@ func TestAntiTruncationToolSelection(t *testing.T) {
 			ToolConfig: aistudio.ToolConfig{Mode: "none"},
 		}
 		request := aistudio.GenerateRequest{Model: antiTruncationPrefix + "gemini-4-carbon", Tools: tools}
-		if prepareAntiTruncation(&request) || !reflect.DeepEqual(request.Tools, tools) {
+		if prepareAntiTruncation(&request) || request.InternalReplyTool || !reflect.DeepEqual(request.Tools, tools) {
 			t.Fatalf("client-owned reply tool changed: %+v", request.Tools)
 		}
 	})

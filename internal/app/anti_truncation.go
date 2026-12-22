@@ -43,6 +43,7 @@ func prepareAntiTruncation(request *aistudio.GenerateRequest) bool {
 		wrapLatestUserInput(request)
 		return false
 	}
+	request.InternalReplyTool = true
 	request.Tools.Functions = append(slices.Clone(request.Tools.Functions), aistudio.FunctionDeclaration{
 		Name:        replyToolName,
 		Description: "将本次回复交给聊天界面显示。遵守现有输出规则，正文及需要附带的全部内容等全部放入 content。",

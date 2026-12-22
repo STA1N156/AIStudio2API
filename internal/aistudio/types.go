@@ -427,6 +427,8 @@ type GenerateRequest struct {
 	Contents  []Content        `json:"contents"`
 	Config    GenerationConfig `json:"config,omitempty"`
 	Tools     Tools            `json:"tools,omitempty"`
+	// InternalReplyTool 仅由内置回复适配器设置，允许正常结束的正文作为回复工具的兜底。
+	InternalReplyTool bool `json:"-"`
 	AccountID string           `json:"account_id,omitempty"`
 	// SafetySettings 覆盖对应类别的拦截阈值，未列出的类别保持关闭
 	SafetySettings []SafetySetting `json:"safety_settings,omitempty"`
