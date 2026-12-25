@@ -16,6 +16,7 @@ type ProtectedRequest struct {
 	Prompt     string
 	PagePrompt string
 	ProofField int
+	ProofAt    int
 	Proof      string
 	// Digest 是直接作为 proof 摘要的 binding，为空时取 Prompt 的 SHA-256
 	Digest string
@@ -56,6 +57,10 @@ type PreparedProtectedRequest struct {
 	Headers    http.Header
 	Proof      string
 	PagePrompt string
+}
+
+func (request PreparedProtectedRequest) Payload() []byte {
+	return request.Body
 }
 
 // WorkerPhase 表示账户 runtime 当前阶段

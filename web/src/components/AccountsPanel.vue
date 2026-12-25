@@ -105,6 +105,8 @@ const refreshTotal = ref(0)
 const refreshDone = ref(0)
 // toggling 是正在切换启用状态的账户
 const toggling = reactive(new Set<string>())
+const prioritizing = reactive(new Set<string>())
+const bulkPrioritizing = ref(false)
 const chromeProfiles = ref<ChromeImportProfile[]>([])
 const pairing = ref<PairingToken | null>(null)
 // pairingLogin 表示远程添加在新窗口登录，否则导入那台电脑 Chrome 中的账户
@@ -162,6 +164,7 @@ const accountEnvironment = reactive({
 const draft = reactive<AccountDraft>({
   label: '',
   enabled: true,
+  priority: false,
   proxy: '',
   locale: defaultAccountLocale,
   timezone: '',
@@ -217,6 +220,7 @@ watch(search, (value, _, onCleanup) => {
 const wide = useMediaQuery('(min-width: 48rem)')
 const selectedState = ref('')
 const selectedTier = ref('')
+const onlyPriority = ref(false)
 const states = computed(() =>
   keepSelected(
     [...new Set(props.accounts.map((account) => account.state))],
@@ -237,9 +241,10 @@ const visibleAccounts = computed(() => {
   const needle = searchTerm.value
   const state = selectedState.value
   const tier = selectedTier.value
-  if (needle === '' && state === '' && tier === '') return props.accounts
+  if (needle === '' && state === '' && tier === '' && !onlyPriority.value) return props.accounts
   return props.accounts.filter(
     (account) =>
+      (!onlyPriority.value || account.priority) &&
       (state === '' || account.state === state) &&
       (tier === '' || account.benefit_tier === tier) &&
       (needle === '' ||
@@ -253,7 +258,7 @@ const {
   pages: accountPages,
   paged: pagedAccounts,
 } = usePaged(visibleAccounts, 50)
-watch([searchTerm, selectedState, selectedTier], () => (accountPage.value = 1))
+watch([searchTerm, selectedState, selectedTier, onlyPriority], () => (accountPage.value = 1))
 const accountList = ref<HTMLElement>()
 // 翻页后列表回到顶部
 watch(accountPage, () => accountList.value?.scrollTo({ top: 0 }))
@@ -356,6 +361,30 @@ function bulkRefresh(): void {
   selected.clear()
 }
 
+async function bulkSetPriority(priority: boolean): Promise<void> {
+  const targets = selectedAccounts.value.filter((account) => !!account.priority !== priority)
+  bulkPrioritizing.value = true
+  let failed = 0
+  try {
+    for (let i = 0; i < targets.length; i += 8) {
+      const results = await Promise.allSettled(
+        targets.slice(i, i + 8).map((account) => updatePriority(account, priority)),
+      )
+      failed += results.filter((result) => result.status === 'rejected').length
+    }
+    selected.clear()
+    emit(
+      'notice',
+      t('accounts.priorityUpdated')
+        .replace('{count}', String(targets.length - failed))
+        .replace('{failed}', String(failed)),
+      failed ? 'error' : 'success',
+    )
+  } finally {
+    bulkPrioritizing.value = false
+  }
+}
+
 // bulkDelete 把所选账户交给可撤销的删除并清空选择
 function bulkDelete(): void {
   emit('delete', [...selectedAccounts.value])
@@ -397,6 +426,7 @@ function beginEdit(account: Account): void {
   editingAccountID.value = account.id
   draft.label = account.label
   draft.enabled = account.enabled
+  draft.priority = !!account.priority
   draft.proxy = account.proxy
   draft.locale = account.locale
   draft.timezone = account.timezone
@@ -954,6 +984,31 @@ async function toggleAccount(account: Account): Promise<void> {
   }
 }
 
+async function updatePriority(account: Account, priority: boolean): Promise<void> {
+  prioritizing.add(account.id)
+  try {
+    await api.updateAccount(account.id, {
+      label: account.label,
+      enabled: account.enabled,
+      priority,
+      proxy: account.proxy,
+      locale: account.locale,
+      timezone: account.timezone,
+    })
+    emit('updated', { ...account, priority })
+  } finally {
+    prioritizing.delete(account.id)
+  }
+}
+
+async function togglePriority(account: Account): Promise<void> {
+  try {
+    await updatePriority(account, !account.priority)
+  } catch (error) {
+    actionError(error)
+  }
+}
+
 // loginAccount 在账户任务中打开浏览器重新登录账户
 async function loginAccount(account: Account): Promise<void> {
   pendingAction.value = `login:${account.id}`
@@ -1317,6 +1372,17 @@ async function refreshAccounts(accounts: Account[]): Promise<void> {
             {{ tier === 'Unknown' ? t('accounts.tierUnknown') : tier }}
           </option>
         </UiSelect>
+        <button
+          v-tooltip="t('accounts.onlyPriority')"
+          type="button"
+          class="flex size-8 shrink-0 items-center justify-center rounded-md border border-line transition hover:bg-raised"
+          :class="onlyPriority ? 'text-amber-400' : 'text-gray-400'"
+          :aria-label="t('accounts.onlyPriority')"
+          :aria-pressed="onlyPriority"
+          @click="onlyPriority = !onlyPriority"
+        >
+          <UiIcon name="priority" :size="15" :class="onlyPriority ? 'fill-current' : ''" />
+        </button>
       </div>
       <p v-if="error" class="flex items-center gap-2 text-sm text-red-300">
         <UiIcon name="warning" :size="15" class="shrink-0" />{{ error }}
@@ -1398,6 +1464,27 @@ async function refreshAccounts(accounts: Account[]): Promise<void> {
                 </DropdownMenuItem>
                 <DropdownMenuSeparator class="my-1 h-px bg-line" />
                 <DropdownMenuItem
+                  class="flex cursor-pointer items-center gap-2.5 rounded-md px-3 py-1.5 text-sm text-gray-200 outline-none data-[disabled]:opacity-40 data-[highlighted]:bg-raised"
+                  :disabled="
+                    bulkPrioritizing || selectedAccounts.every((account) => account.priority)
+                  "
+                  @select="bulkSetPriority(true)"
+                >
+                  <UiIcon name="priority" :size="15" />
+                  {{ t('accounts.prioritize') }}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  class="flex cursor-pointer items-center gap-2.5 rounded-md px-3 py-1.5 text-sm text-gray-200 outline-none data-[disabled]:opacity-40 data-[highlighted]:bg-raised"
+                  :disabled="
+                    bulkPrioritizing || selectedAccounts.every((account) => !account.priority)
+                  "
+                  @select="bulkSetPriority(false)"
+                >
+                  <UiIcon name="priority" :size="15" />
+                  {{ t('accounts.unprioritize') }}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator class="my-1 h-px bg-line" />
+                <DropdownMenuItem
                   class="flex cursor-pointer items-center gap-2.5 rounded-md px-3 py-1.5 text-sm text-red-400 outline-none data-[highlighted]:bg-raised"
                   @select="bulkDelete"
                 >
@@ -1427,6 +1514,24 @@ async function refreshAccounts(accounts: Account[]): Promise<void> {
                 :aria-label="t('accounts.selectRow').replace('{name}', account.label)"
                 @change="toggleAccountSelected(account.id)"
               />
+              <button
+                v-tooltip="t(account.priority ? 'accounts.unprioritize' : 'accounts.prioritize')"
+                type="button"
+                class="flex size-9 shrink-0 items-center justify-center rounded transition hover:bg-line disabled:opacity-50 md:size-7"
+                :class="account.priority ? 'text-amber-400' : 'text-gray-400 hover:text-amber-400'"
+                :aria-label="t(account.priority ? 'accounts.unprioritize' : 'accounts.prioritize')"
+                :aria-pressed="!!account.priority"
+                :disabled="
+                  prioritizing.has(account.id) || toggling.has(account.id) || bulkPrioritizing
+                "
+                @click="togglePriority(account)"
+              >
+                <UiIcon
+                  :name="prioritizing.has(account.id) ? 'spinner' : 'priority'"
+                  :size="16"
+                  :class="account.priority ? 'fill-current' : ''"
+                />
+              </button>
               <div class="min-w-0">
                 <span
                   v-tooltip.overflow="account.label"

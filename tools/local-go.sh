@@ -5,7 +5,7 @@ export PATH="${AISTUDIO_GO_ROOT:-/root/.cache/aistudio-upgrade/go}/bin:/usr/loca
 export CGO_ENABLED=1
 native="${AISTUDIO_NATIVE_LIBS:-/root/.cache/aistudio-upgrade}"
 spidermonkey="${AISTUDIO_NATIVE_LIBS:+$native/spidermonkey}"
-spidermonkey="${spidermonkey:-$native/spidermonkey-v159.0-aistudio2api.3}"
+spidermonkey="${spidermonkey:-$native/spidermonkey-v159.0-aistudio2api.7}"
 export CGO_CPPFLAGS="-I$spidermonkey/include -I$native/libwebp/include"
 export CGO_LDFLAGS="-L$spidermonkey/lib -L$native/libwebp/lib"
 if [[ ${1:-} == check-compat ]]; then

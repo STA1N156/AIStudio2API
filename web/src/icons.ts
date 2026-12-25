@@ -45,6 +45,7 @@ import {
   Shield,
   Square,
   SquareStack,
+  Star,
   Sun,
   Trash2,
   TriangleAlert,
@@ -157,6 +158,7 @@ export const icons = {
   arrowUp: ArrowUp,
   grip: GripVertical,
   boxes: Boxes,
+  priority: Star,
 } as const
 
 // IconName 是界面可用的图标语义名

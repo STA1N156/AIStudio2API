@@ -166,7 +166,7 @@ func (output mediaOutput) markdown(part aistudio.Part) string {
 	var mimeType, url string
 	switch {
 	case part.InlineData != nil:
-		mimeType, url = part.InlineData.MIME, "data:"+part.InlineData.MIME+";base64,"+base64.StdEncoding.EncodeToString(part.InlineData.Data)
+		mimeType, url = part.InlineData.MIME, "data:"+part.InlineData.MIME+";base64,"+base64.StdEncoding.EncodeToString(part.InlineData.Bytes())
 		if output.base != "" {
 			url = output.base + "/media/" + mediaFileName(*part.InlineData)
 		}
@@ -211,6 +211,16 @@ func (s *server) restoreMediaLinks(contents []aistudio.Content) error {
 		if contents[index].Role != aistudio.RoleAssistant {
 			continue
 		}
+		hasCandidate := false
+		for _, part := range contents[index].Parts {
+			if !part.Thought && strings.Contains(part.Text, "/media/") {
+				hasCandidate = true
+				break
+			}
+		}
+		if !hasCandidate {
+			continue
+		}
 		parts := make([]aistudio.Part, 0, len(contents[index].Parts))
 		for _, part := range contents[index].Parts {
 			restored, err := s.mediaLinkParts(part)
@@ -226,7 +236,7 @@ func (s *server) restoreMediaLinks(contents []aistudio.Content) error {
 
 // mediaLinkParts 把文本 Part 按其中已保存的媒体链接拆成文本与图片
 func (s *server) mediaLinkParts(part aistudio.Part) ([]aistudio.Part, error) {
-	if part.Text == "" || part.Thought {
+	if part.Text == "" || part.Thought || !strings.Contains(part.Text, "/media/") {
 		return []aistudio.Part{part}, nil
 	}
 	text := part.Text

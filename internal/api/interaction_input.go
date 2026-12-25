@@ -15,8 +15,9 @@ import (
 
 // interactionRequest 表示公开 Interactions 创建请求
 type interactionRequest struct {
-	Model string `json:"model"`
-	Agent string `json:"agent"`
+	Model     string `json:"model"`
+	InputMode string `json:"input_mode,omitempty"`
+	Agent     string `json:"agent"`
 	// AgentConfig 是 agent 的运行配置，Antigravity 为所用模型与 token 上限，Deep Research 为思考摘要、可视化与协作规划
 	AgentConfig *interactionAgentConfig `json:"agent_config"`
 	// Environment 是 agent 的远程环境配置对象，或已有环境的 ID
@@ -48,6 +49,7 @@ type interactionRequest struct {
 		ThinkingLevel     string          `json:"thinking_level"`
 		ThinkingSummaries string          `json:"thinking_summaries"`
 		Speech            json.RawMessage `json:"speech_config"`
+		Audio             json.RawMessage `json:"audio_config,omitempty"`
 		ToolChoice        json.RawMessage `json:"tool_choice"`
 		Image             *struct {
 			AspectRatio string `json:"aspect_ratio"`

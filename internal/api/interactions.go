@@ -23,6 +23,15 @@ func (s *server) handleInteraction(w http.ResponseWriter, r *http.Request) {
 		writeGeminiError(w, http.StatusBadRequest, "INVALID_ARGUMENT", err.Error())
 		return
 	}
+	if model, ok := s.liveInteractionModel(r.Context(), request.Model); ok {
+		body, err := json.Marshal(request)
+		if err != nil {
+			writeGeminiRequestError(w, err)
+			return
+		}
+		s.createLiveInteraction(w, body, model)
+		return
+	}
 	generate, err := request.toGenerateRequest(newID("int"))
 	if err == nil && request.Background && request.Store != nil && !*request.Store {
 		err = errors.New("store=false is incompatible with background=true")

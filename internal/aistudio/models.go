@@ -249,6 +249,10 @@ func decodeModelRow(raw json.RawMessage, rowIndex int) (modelEntry, error) {
 	if err != nil {
 		return modelEntry{}, err
 	}
+	defaultVoice, err := decodeDefaultVoice(rawAt(row, 88), path+"[88]", raw, liveVoices, capabilities["speech_translation"], capabilities["speech_route"])
+	if err != nil {
+		return modelEntry{}, err
+	}
 	id := strings.TrimPrefix(wireName, "models/")
 	if id == "" {
 		return modelEntry{}, &ProtocolEvidenceError{Method: "ListModels", Path: path + "[0]", Detail: "模型 ID 为空", Raw: raw}
@@ -265,6 +269,7 @@ func decodeModelRow(raw json.RawMessage, rowIndex int) (modelEntry, error) {
 		Capabilities:      capabilities,
 		CapabilityOptions: options,
 		VoiceDetails:      append(voices, liveVoices...),
+		DefaultVoice:      defaultVoice,
 		Languages:         languages,
 		AccessModes:       append([]int64(nil), accessModes...),
 		Paid:              paidCode == 2,
@@ -290,7 +295,7 @@ func decodeModelRow(raw json.RawMessage, rowIndex int) (modelEntry, error) {
 				return modelEntry{}, withMethod(err, "ListModels")
 			}
 		}
-		defaults.InteractionStream = kind == 2 && !background
+		defaults.InteractionStream = kind == 2 && !background && !capabilities["speech_route"]
 		model.Capabilities["interaction_stream"] = defaults.InteractionStream
 	}
 	if capabilities["output_continuation"] {
@@ -805,6 +810,30 @@ func decodeVoiceDetails(raw json.RawMessage, path string, evidence json.RawMessa
 		voices = append(voices, voice)
 	}
 	return voices, nil
+}
+
+func decodeDefaultVoice(raw json.RawMessage, path string, evidence json.RawMessage, liveVoices []VoiceDetail, translation, speech bool) (string, error) {
+	if len(liveVoices) == 0 && !speech {
+		return "", nil
+	}
+	if !isJSONNull(raw) {
+		defaults, err := rawArray(raw, path, evidence)
+		if err != nil {
+			return "", withMethod(err, "ListModels")
+		}
+		index := 0
+		if len(liveVoices) == 0 {
+			index = 1
+		}
+		if name := rawAt(defaults, index); !isJSONNull(name) {
+			value, err := rawString(name, fmt.Sprintf("%s[%d]", path, index), evidence)
+			return value, withMethod(err, "ListModels")
+		}
+	}
+	if len(liveVoices) > 0 && !translation {
+		return liveVoices[0].Name, nil
+	}
+	return "", nil
 }
 
 // decodeLanguages 解析 ListModels field 68 的 [语言代码, 显示名] 列表

@@ -33,7 +33,8 @@ type PooledService struct {
 	// ContinuationRewrite 改写不接受以 model 轮结尾请求的模型的末尾 assistant 轮
 	ContinuationRewrite bool
 	// ContinuationPrompt 是改写末尾 assistant 轮时写入系统指令的续写提示词，为空时末尾 assistant 正文作为最后一轮 user
-	ContinuationPrompt string
+	ContinuationPrompt     string
+	OutputContinuationStep int64
 	// omniVideos 记录本进程中尚无结果文件的 Omni 视频任务：值为 nil 时仍在生成，为 error 时生成失败
 	omniVideos sync.Map
 	// inlineMediaMu 保护 inlineMediaUses
@@ -266,7 +267,7 @@ func bindingPrompt(request GenerateRequest) (string, error) {
 			case part.Text != "":
 				values = append(values, part.Text)
 			case part.InlineData != nil:
-				values = append(values, base64.StdEncoding.EncodeToString(part.InlineData.Data))
+				values = append(values, base64.StdEncoding.EncodeToString(part.InlineData.Bytes()))
 			case part.File != nil:
 				values = append(values, part.File.ID)
 			default:
@@ -686,6 +687,7 @@ func (s *PooledService) generateTurns(request GenerateRequest) ([]string, []Cont
 
 // Generate 使用支持目标模型的独占账户生成事件流
 func (s *PooledService) Generate(ctx context.Context, request GenerateRequest) (<-chan Event, error) {
+	request.continuationStep = s.OutputContinuationStep
 	modelID := strings.TrimPrefix(strings.TrimSpace(request.Model), "models/")
 	if modelID == "" {
 		return nil, fmt.Errorf("%w: GenerateContent model 不能为空", ErrInvalidArgument)

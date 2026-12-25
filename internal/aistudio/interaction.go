@@ -208,7 +208,7 @@ func encodeInteractionSteps(contents []Content) ([]any, []Content, bool, error) 
 					return nil, nil, false, fmt.Errorf("Interaction 模型的 contents[%d] 内联附件只接受图片，收到 %s", index, part.InlineData.MIME)
 				}
 				// 内联图片位于 Content field 2，值为 MIME 枚举与 Base64 数据，与官网一样以 Base64 参与 binding
-				media := []any{nil, []any{code, base64.StdEncoding.EncodeToString(part.InlineData.Data)}}
+				media := []any{nil, []any{code, Base64JSON(part.InlineData)}}
 				if model {
 					carried = append(carried, media)
 					carriedBinding = append(carriedBinding, Part{InlineData: part.InlineData})

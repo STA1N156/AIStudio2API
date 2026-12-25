@@ -88,6 +88,7 @@ const sections: {
     icon: 'channel',
     fields: [
       'waa_backend',
+      'camoufox_browser_mode',
       'upstream_channels',
       'build_native_nonstream',
       'init_timeout',
@@ -111,6 +112,7 @@ const sections: {
       'google_search',
       'continuation_rewrite',
       'continuation_prompt',
+      'output_continuation_step',
       'strip_thought_signatures',
     ],
   },
@@ -771,6 +773,23 @@ async function saveConfig(): Promise<void> {
 
           <template v-else-if="section === 'runtime'">
             <SettingRow
+              v-if="form.waa_backend === 'camoufox'"
+              :label="t('settings.camoufoxBrowserMode')"
+              control-id="setting-browser-mode"
+              effect="service"
+              :changed="changedFields.has('camoufox_browser_mode')"
+              :env="environmentKey('camoufox_browser_mode')"
+            >
+              <UiSelect
+                id="setting-browser-mode"
+                v-model="form.camoufox_browser_mode"
+                :class="inputClass"
+              >
+                <option value="isolated">{{ t('settings.browserIsolated') }}</option>
+                <option value="shared">{{ t('settings.browserShared') }}</option>
+              </UiSelect>
+            </SettingRow>
+            <SettingRow
               :label="t('settings.waaBackend')"
               control-id="setting-waa-backend"
               :description="t('settings.waaBackendHelp')"
@@ -1041,6 +1060,38 @@ async function saveConfig(): Promise<void> {
                 rows="4"
                 spellcheck="false"
               />
+            </SettingRow>
+            <SettingRow
+              :label="t('settings.outputContinuationStep')"
+              control-id="setting-output-step"
+              effect="service"
+              :changed="changedFields.has('output_continuation_step')"
+              :env="environmentKey('output_continuation_step')"
+            >
+              <div class="flex gap-2">
+                <input
+                  id="setting-output-step"
+                  v-model.number="form.output_continuation_step"
+                  type="number"
+                  min="1"
+                  max="1048576"
+                  :class="inputClass"
+                />
+                <UiSelect
+                  :model-value="String(form.output_continuation_step)"
+                  :class="[inputClass, 'max-w-28']"
+                  :aria-label="t('settings.outputContinuationStep')"
+                  @update:model-value="form.output_continuation_step = Number($event)"
+                >
+                  <option
+                    v-for="tokens in [8192, 16384, 32768, 65536, 131072, 262144, 1048576]"
+                    :key="tokens"
+                    :value="String(tokens)"
+                  >
+                    {{ tokens / 1024 }}K
+                  </option>
+                </UiSelect>
+              </div>
             </SettingRow>
             <SettingRow
               :label="t('settings.stripThoughtSignatures')"

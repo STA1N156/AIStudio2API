@@ -30,6 +30,10 @@ export const messages: Record<TranslationKey, string> = {
   'settings.continuationRewriteHelp':
     'Requests ending with an assistant message are rewritten as continuation requests on models without native continuation; when off they are sent unchanged and an upstream rejection is returned as is',
   'settings.continuationPrompt': 'Continuation prompt',
+  'settings.outputContinuationStep': 'Output tokens per continuation',
+  'settings.camoufoxBrowserMode': 'Browser mode',
+  'settings.browserIsolated': 'Isolated',
+  'settings.browserShared': 'Shared',
   'settings.continuationPromptHelp':
     'Written into the system instruction together with the trailing assistant message when rewriting; when empty, the trailing assistant message is sent as a user message',
   'settings.stripThoughtSignatures': 'Strip history thought signatures',
@@ -197,6 +201,10 @@ export const messages: Record<TranslationKey, string> = {
   'accounts.syncing': 'Enabling · syncing models',
   'accounts.refreshFailed': 'Refresh failed',
   'accounts.saved': 'Account saved',
+  'accounts.prioritize': 'Prefer account',
+  'accounts.unprioritize': 'Remove priority',
+  'accounts.onlyPriority': 'Show preferred accounts',
+  'accounts.priorityUpdated': 'Updated {count} accounts; {failed} failed',
   'accounts.remoteAdd': 'Add remotely',
   'accounts.remoteHttps':
     'The command needs an HTTPS address. Open this page with the instance HTTPS address',

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,9 +12,21 @@ import (
 
 // dispatchQueue 按账户选择条件分组，同条件的请求按到达先后取号
 type dispatchQueue struct {
-	mu     sync.Mutex
-	queues map[string][]*dispatchWaiter
+	mu      sync.Mutex
+	queues  map[string][]*dispatchWaiter
+	byModel map[string]int
 }
+
+const maxModelQueuedRequests = 700
+
+type modelQueueFullError struct{}
+
+func (modelQueueFullError) Error() string {
+	return "Resource exhausted. Please try again later. Please refer to https://cloud.google.com/vertex-ai/generative-ai/docs/error-code-429 for more details."
+}
+
+func (modelQueueFullError) HTTPStatus() int   { return http.StatusTooManyRequests }
+func (modelQueueFullError) ErrorCode() string { return "rate_limit_exceeded" }
 
 // dispatchWaiter 表示一个正在取号的请求
 type dispatchWaiter struct {
@@ -24,7 +37,7 @@ type dispatchWaiter struct {
 }
 
 func newDispatchQueue() *dispatchQueue {
-	return &dispatchQueue{queues: make(map[string][]*dispatchWaiter)}
+	return &dispatchQueue{queues: make(map[string][]*dispatchWaiter), byModel: make(map[string]int)}
 }
 
 // dispatchKey 返回可互相替代的请求共用的队列键
@@ -39,10 +52,15 @@ func dispatchKey(selection aistudio.AccountSelection) string {
 
 // join 把请求排到同条件队列末尾
 func (queue *dispatchQueue) join(key string) *dispatchWaiter {
-	waiter := &dispatchWaiter{key: key, wake: make(chan struct{}, 1)}
 	queue.mu.Lock()
 	defer queue.mu.Unlock()
+	model, _, _ := strings.Cut(key, "\x00")
+	if queue.byModel[model] >= maxModelQueuedRequests {
+		return nil
+	}
+	waiter := &dispatchWaiter{key: key, wake: make(chan struct{}, 1)}
 	queue.queues[key] = append(queue.queues[key], waiter)
+	queue.byModel[model]++
 	return waiter
 }
 
@@ -72,6 +90,14 @@ func (queue *dispatchQueue) leave(waiter *dispatchWaiter) {
 	defer queue.mu.Unlock()
 	waiters := queue.queues[waiter.key]
 	index := slices.Index(waiters, waiter)
+	if index < 0 {
+		return
+	}
+	model, _, _ := strings.Cut(waiter.key, "\x00")
+	queue.byModel[model]--
+	if queue.byModel[model] == 0 {
+		delete(queue.byModel, model)
+	}
 	waiters = slices.Delete(waiters, index, index+1)
 	if len(waiters) == 0 {
 		delete(queue.queues, waiter.key)

@@ -736,7 +736,7 @@ func (c *Client) uploadAssistantAttachments(ctx context.Context, accountID strin
 				return nil, fmt.Errorf("上传写代码助手附件 %d: %w", count, err)
 			}
 			parts[partIndex].InlineData = nil
-			parts[partIndex].Upload = &UploadRef{MIME: blob.MIME, Path: path, Name: fmt.Sprintf("attachment-%d", count), Size: int64(len(blob.Data))}
+			parts[partIndex].Upload = &UploadRef{MIME: blob.MIME, Path: path, Name: fmt.Sprintf("attachment-%d", count), Size: int64(blob.Size())}
 		}
 		rewritten[index] = Content{Role: content.Role, Parts: parts}
 	}

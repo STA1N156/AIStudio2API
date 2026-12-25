@@ -82,6 +82,11 @@ func ContextWithAPIKey(ctx context.Context, key string) context.Context {
 	return context.WithValue(ctx, apiKeyContextKey{}, key)
 }
 
+func APIKeyFromContext(ctx context.Context) string {
+	key, _ := ctx.Value(apiKeyContextKey{}).(string)
+	return key
+}
+
 // accountContextKey 是请求上下文中指定账户的键
 type accountContextKey struct{}
 
@@ -334,25 +339,27 @@ func (p *AccountPool) accountChannelsCooldownLocked(account *Account, selection 
 // channelCandidatesLocked 按 indices 的账户顺序与通道顺序展开候选，轮询策略改按账户 ID 排序并从上次选中组合之后开始
 func (p *AccountPool) channelCandidatesLocked(indices []int, selection AccountSelection) iter.Seq[channelCandidate] {
 	channels := p.selectionChannelsLocked(selection)
-	count := len(indices) * len(channels)
-	start := 0
-	if p.routingStrategy == "round-robin" {
-		key := selectionAccessScope(selection)
-		lastAccount, lastChannel := p.lastPicked[key], p.lastPickedChannel[key]
-		lastRank := slices.Index(channels, lastChannel)
-		start = sort.Search(count, func(position int) bool {
-			account := p.accounts[indices[position/len(channels)]].ID
-			if account != lastAccount {
-				return account > lastAccount
-			}
-			return lastChannel != "" && position%len(channels) > lastRank
-		})
-	}
+	boundary := p.priorityBoundaryLocked(indices)
 	return func(yield func(channelCandidate) bool) {
-		for i := range count {
-			position := (start + i) % count
-			if !yield(channelCandidate{index: indices[position/len(channels)], channel: channels[position%len(channels)]}) {
-				return
+		for _, group := range [2][]int{indices[:boundary], indices[boundary:]} {
+			count, start := len(group)*len(channels), 0
+			if p.routingStrategy == "round-robin" {
+				key := selectionAccessScope(selection)
+				lastAccount, lastChannel := p.lastPicked[key], p.lastPickedChannel[key]
+				lastRank := slices.Index(channels, lastChannel)
+				start = sort.Search(count, func(position int) bool {
+					account := p.accounts[group[position/len(channels)]].ID
+					if account != lastAccount {
+						return account > lastAccount
+					}
+					return lastChannel != "" && position%len(channels) > lastRank
+				})
+			}
+			for i := range count {
+				position := (start + i) % count
+				if !yield(channelCandidate{index: group[position/len(channels)], channel: channels[position%len(channels)]}) {
+					return
+				}
 			}
 		}
 	}
@@ -515,8 +522,12 @@ func (p *AccountPool) BidiMethod(modelID string) string {
 }
 
 // OutputContinuationRounds 返回请求按官网自动续写需要的轮数，不需要续写时为 1
-func (p *AccountPool) OutputContinuationRounds(modelID string, maxOutputTokens *int64) int {
-	if maxOutputTokens != nil && *maxOutputTokens <= continuationRoundTokens {
+func (p *AccountPool) OutputContinuationRounds(modelID string, maxOutputTokens *int64, steps ...int64) int {
+	step := int64(continuationRoundTokens)
+	if len(steps) > 0 {
+		step = continuationStep(steps[0])
+	}
+	if maxOutputTokens != nil && *maxOutputTokens <= step {
 		return 1
 	}
 	modelID = strings.TrimPrefix(strings.TrimSpace(modelID), "models/")
@@ -526,13 +537,13 @@ func (p *AccountPool) OutputContinuationRounds(modelID string, maxOutputTokens *
 		p.continuationModels = make(map[string]Model)
 	}
 	if model, ok := p.continuationModels[modelID]; ok {
-		return outputContinuationRounds(model, maxOutputTokens)
+		return outputContinuationRounds(model, maxOutputTokens, step)
 	}
 	for _, account := range p.accounts {
 		for _, model := range account.Models {
 			if modelMatchesID(model, modelID) && model.Capabilities["output_continuation"] {
 				p.continuationModels[modelID] = model
-				return outputContinuationRounds(model, maxOutputTokens)
+				return outputContinuationRounds(model, maxOutputTokens, step)
 			}
 		}
 	}
@@ -540,16 +551,20 @@ func (p *AccountPool) OutputContinuationRounds(modelID string, maxOutputTokens *
 	return 1
 }
 
-func outputContinuationRounds(model Model, maxOutputTokens *int64) int {
+func outputContinuationRounds(model Model, maxOutputTokens *int64, steps ...int64) int {
+	step := int64(continuationRoundTokens)
+	if len(steps) > 0 {
+		step = continuationStep(steps[0])
+	}
 	if !model.Capabilities["output_continuation"] {
 		return 1
 	}
-	requested := max(model.InputTokenLimit, continuationRoundTokens)
+	requested := max(model.InputTokenLimit, step)
 	if maxOutputTokens != nil {
 		requested = *maxOutputTokens
 	}
-	total := min(requested, max(model.InputTokenLimit, continuationRoundTokens))
-	return max(1, int((total+continuationRoundTokens-1)/continuationRoundTokens))
+	total := min(requested, max(model.InputTokenLimit, step))
+	return max(1, int((total+step-1)/step))
 }
 
 func (p *AccountPool) hasBuildModelLocked(modelID string, method string) bool {

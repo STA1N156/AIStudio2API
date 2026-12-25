@@ -29,6 +29,17 @@ type sample struct {
 
 func milliseconds(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
 
+func residentBytes() int64 {
+	data, _ := os.ReadFile("/proc/self/status")
+	for _, line := range strings.Split(string(data), "\n") {
+		var kib int64
+		if _, err := fmt.Sscanf(line, "VmRSS: %d kB", &kib); err == nil {
+			return kib * 1024
+		}
+	}
+	return 0
+}
+
 func distribution(values []float64) map[string]float64 {
 	sort.Float64s(values)
 	if len(values) == 0 {
@@ -45,6 +56,7 @@ func main() {
 	rpm := flag.Int("rpm", 1000, "offered requests per minute")
 	count := flag.Int("requests", 1000, "number of requests")
 	warmCount := flag.Int("warm", 600, "warmed account runtimes")
+	concurrency := flag.Int("concurrency", 0, "fixed concurrent clients; zero uses offered rpm")
 	output := flag.String("output", "benchmark.json", "result file")
 	label := flag.String("label", "", "build identifier")
 	flag.Parse()
@@ -78,8 +90,10 @@ func main() {
 	runtime.GC()
 	var initial runtime.MemStats
 	runtime.ReadMemStats(&initial)
+	initialRSS := residentBytes()
 	var peakHeap, peakRSS, peakGoroutines, active, peakActive, failures atomic.Int64
 	peakHeap.Store(int64(initial.HeapAlloc))
+	peakRSS.Store(initialRSS)
 	stop := make(chan struct{})
 	var monitor sync.WaitGroup
 	monitor.Add(1)
@@ -96,14 +110,7 @@ func main() {
 				runtime.ReadMemStats(&stats)
 				peakHeap.Store(max(peakHeap.Load(), int64(stats.HeapAlloc)))
 				peakGoroutines.Store(max(peakGoroutines.Load(), int64(runtime.NumGoroutine())))
-				if data, err := os.ReadFile("/proc/self/status"); err == nil {
-					for _, line := range strings.Split(string(data), "\n") {
-						var n int64
-						if _, err := fmt.Sscanf(line, "VmRSS: %d kB", &n); err == nil {
-							peakRSS.Store(max(peakRSS.Load(), n*1024))
-						}
-					}
-				}
+				peakRSS.Store(max(peakRSS.Load(), residentBytes()))
 			}
 		}
 	}()
@@ -200,14 +207,25 @@ func main() {
 	client := &http.Client{Transport: &http.Transport{MaxIdleConns: 256, MaxIdleConnsPerHost: 256}, Timeout: 120 * time.Second}
 	loadStart := time.Now()
 	var requests sync.WaitGroup
+	var slots chan struct{}
+	if *concurrency > 0 {
+		slots = make(chan struct{}, *concurrency)
+	}
 	for i := 0; i < *count; i++ {
-		target := loadStart.Add(time.Duration(i) * time.Minute / time.Duration(*rpm))
-		if delay := time.Until(target); delay > 0 {
-			time.Sleep(delay)
+		if slots != nil {
+			slots <- struct{}{}
+		} else {
+			target := loadStart.Add(time.Duration(i) * time.Minute / time.Duration(*rpm))
+			if delay := time.Until(target); delay > 0 {
+				time.Sleep(delay)
+			}
 		}
 		requests.Add(1)
 		go func() {
 			defer requests.Done()
+			if slots != nil {
+				defer func() { <-slots }()
+			}
 			resp, err := client.Get(server.URL)
 			if err != nil {
 				failures.Add(1)
@@ -239,6 +257,13 @@ func main() {
 		return distribution(values)
 	}
 	result := map[string]any{"label": *label, "accounts": 5000, "warm_runtimes": *warmCount, "offered_rpm": *rpm, "offered_requests": *count, "completed": len(samples), "failures": failures.Load(), "duration_seconds": elapsed.Seconds(), "throughput_rpm": float64(len(samples)) * 60 / elapsed.Seconds(), "warm_startup_ms": startupMS, "initial_heap_mib": float64(initial.HeapAlloc) / 1048576, "peak_heap_mib": float64(peakHeap.Load()) / 1048576, "peak_rss_mib": float64(peakRSS.Load()) / 1048576, "peak_goroutines": peakGoroutines.Load(), "peak_inflight": peakActive.Load(), "gc_count": final.NumGC - initial.NumGC, "gc_pause_ms": milliseconds(time.Duration(final.PauseTotalNs - initial.PauseTotalNs)), "queue_ms": metric(func(s sample) float64 { return s.QueueMS }), "proof_ms": metric(func(s sample) float64 { return s.ProofMS }), "first_output_ms": metric(func(s sample) float64 { return s.FirstMS }), "total_ms": metric(func(s sample) float64 { return s.TotalMS }), "dashboard_query_ms": distribution(queries), "go": runtime.Version(), "gomaxprocs": runtime.GOMAXPROCS(0), "synthetic_upstream": "250ms first byte plus 35x50ms output; no external requests", "samples": samples}
+	result["concurrent_clients"] = *concurrency
+	result["initial_rss_mib"] = float64(initialRSS) / 1048576
+	for _, vm := range vms {
+		vm.Close()
+	}
+	runtime.GC()
+	result["closed_rss_mib"] = float64(residentBytes()) / 1048576
 	data, _ := json.MarshalIndent(result, "", "  ")
 	if err := os.WriteFile(*output, data, 0600); err != nil {
 		panic(err)
@@ -246,7 +271,4 @@ func main() {
 	delete(result, "samples")
 	data, _ = json.Marshal(result)
 	fmt.Println(string(data))
-	for _, vm := range vms {
-		vm.Close()
-	}
 }

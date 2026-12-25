@@ -1,6 +1,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const port = Number(process.env.PORT || 2078);
 const dist = path.resolve(__dirname, '../internal/webui/dist');
 const models = ['gemini-3.8-flash', 'gemini-4-carbon', '抗截断/gemini-4-carbon'].map(id => ({
   id, name: id, methods: ['generateContent', 'countTokens'], channels: ['playground'],
@@ -26,6 +27,7 @@ const config = {
   build_native_nonstream: false, nonstream_keepalive: false, fake_stream: false,
   youtube_links: false, search_model_aliases: false, discover_hidden_models: true,
   google_search: false, continuation_rewrite: false, continuation_prompt: '',
+  output_continuation_step: 32768, camoufox_browser_mode: 'isolated',
   strip_thought_signatures: false, first_event_hedge: '0s', first_event_hedge_models: '',
   auth_states: 'auth', listen_addr: '127.0.0.1:2078', preview_listen_addr: '127.0.0.1:2079',
   proxy_api_key: '', active_listen_addr: '127.0.0.1:2078', reserved_listen_addr: '',
@@ -53,6 +55,14 @@ http.createServer(async (req, res) => {
   if (url.pathname === '/api/config' && req.method === 'PUT') {
     let body = ''; for await (const chunk of req) body += chunk;
     Object.assign(config, JSON.parse(body)); return json(res, config);
+  }
+  if (url.pathname.startsWith('/api/accounts/') && req.method === 'PUT') {
+    const id = decodeURIComponent(url.pathname.slice('/api/accounts/'.length));
+    const account = accounts.find(item => item.id === id);
+    if (!account) return json(res, { error: { message: 'Account not found' } }, 404);
+    let body = ''; for await (const chunk of req) body += chunk;
+    Object.assign(account, JSON.parse(body));
+    return json(res, account);
   }
   const data = {
     '/api/auth/session': { enabled: false, authenticated: true, username: '本地界面预览' },
@@ -87,4 +97,4 @@ http.createServer(async (req, res) => {
   const type = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png', '.webp': 'image/webp' }[ext] || 'text/html';
   res.writeHead(200, { 'Content-Type': type, ...(gzip ? { 'Content-Encoding': 'gzip' } : {}) });
   fs.createReadStream(file).pipe(res);
-}).listen(2078, '127.0.0.1', () => console.log('Local UI preview with synthetic accounts: http://localhost:2078/?tab=accounts'));
+}).listen(port, '127.0.0.1', () => console.log(`Local UI preview with synthetic accounts: http://127.0.0.1:${port}/?tab=accounts`));

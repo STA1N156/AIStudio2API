@@ -188,7 +188,7 @@ func decisionContent(part Part) ([]any, error) {
 	}
 	mime, data, uri := "", "", ""
 	if part.InlineData != nil {
-		mime, data = part.InlineData.MIME, base64.StdEncoding.EncodeToString(part.InlineData.Data)
+		mime, data = part.InlineData.MIME, base64.StdEncoding.EncodeToString(part.InlineData.Bytes())
 	} else {
 		mime, uri = part.File.MIME, part.File.ID
 	}

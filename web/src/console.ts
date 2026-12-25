@@ -22,8 +22,8 @@ const logs = shallowRef<AdminLog[]>([])
 const accounts = shallowRef<Account[]>([])
 // accountTasks 是服务端运行中与已结束、尚未关闭的添加或重新登录账户任务
 const accountTasks = ref<AccountTask[]>([])
-const models = ref<Model[]>([])
-const cooldowns = ref<Cooldown[]>([])
+const models = shallowRef<Model[]>([])
+const cooldowns = shallowRef<Cooldown[]>([])
 // requests 保存当前活动请求与页面保留的近期记录，每次变化替换整个数组
 const requests = shallowRef<RequestSummary[]>([])
 const config = ref<ServiceConfig | null>(null)

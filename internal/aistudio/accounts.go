@@ -163,6 +163,7 @@ func accountStateReason(account *Account) string {
 type AccountConfig struct {
 	Label    string `json:"label"`
 	Enabled  bool   `json:"enabled"`
+	Priority bool   `json:"priority,omitempty"`
 	Proxy    string `json:"proxy"`
 	Locale   string `json:"locale"`
 	Timezone string `json:"timezone"`
@@ -354,6 +355,7 @@ type AccountStatus struct {
 	Label        string                   `json:"label"`
 	State        AccountState             `json:"state"`
 	Enabled      bool                     `json:"enabled"`
+	Priority     bool                     `json:"priority"`
 	Proxy        string                   `json:"proxy"`
 	Egress       string                   `json:"egress"`
 	Locale       string                   `json:"locale"`
@@ -1794,6 +1796,9 @@ func (l *AccountLease) SaveConfig(value AccountConfig) error {
 
 // applyConfigLocked 更新账户配置并按启用状态调整账户状态
 func (p *AccountPool) applyConfigLocked(account *Account, value AccountConfig) {
+	if account.Config.Priority != value.Priority {
+		p.orderedIndices = nil
+	}
 	account.Config = value
 	p.applyEnabledLocked(account)
 }
@@ -1833,6 +1838,47 @@ func (p *AccountPool) SetEnabled(accountID string, enabled bool) (*Account, erro
 	account.Config.Enabled = enabled
 	p.applyEnabledLocked(account)
 	return account, nil
+}
+
+// SetPriority persists the scheduling preference without waiting for active requests.
+func (p *AccountPool) SetPriority(accountID string, priority bool) error {
+	p.mu.Lock()
+	account := p.byID[strings.TrimSpace(accountID)]
+	p.mu.Unlock()
+	if account == nil {
+		return fmt.Errorf("%w: %s", ErrAccountNotFound, accountID)
+	}
+	account.storageMu.Lock()
+	defer account.storageMu.Unlock()
+	p.mu.Lock()
+	value := account.Config
+	p.mu.Unlock()
+	if value.Priority == priority {
+		return nil
+	}
+	value.Priority = priority
+	if err := writeAccountConfig(account.ConfigPath, value); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	account.Config.Priority = priority
+	p.orderedIndices = nil
+	p.notifyLocked()
+	return nil
+}
+
+// PriorityAccountIDs filters an already-eligible set without changing its order.
+func (p *AccountPool) PriorityAccountIDs(accountIDs []string) []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var priority []string
+	for _, id := range accountIDs {
+		if account := p.byID[id]; account != nil && account.Config.Priority {
+			priority = append(priority, id)
+		}
+	}
+	return priority
 }
 
 // SetTransition记录账户启停的后台收尾阶段，空值表示收尾结束
@@ -2370,6 +2416,9 @@ func (p *AccountPool) PreferWarmPool(accountIDs []string) []string {
 			return p.accountRankLocked(result[left]) < p.accountRankLocked(result[right])
 		})
 	}
+	sort.SliceStable(result, func(left, right int) bool {
+		return p.byID[result[left]].Config.Priority && !p.byID[result[right]].Config.Priority
+	})
 	return result
 }
 
@@ -2821,7 +2870,7 @@ func displayAccountStatus(account *Account, now time.Time) AccountStatus {
 	}
 	return AccountStatus{
 		ID: account.ID, Label: account.Config.Label, State: displayAccountState(account, now),
-		Enabled: account.Config.Enabled, Proxy: account.Config.Proxy, Egress: account.EffectiveProxy(""),
+		Enabled: account.Config.Enabled, Priority: account.Config.Priority, Proxy: account.Config.Proxy, Egress: account.EffectiveProxy(""),
 		Locale: account.Config.Locale, Timezone: account.Config.Timezone, ModelCount: len(account.Models),
 		BenefitTier: tier, Message: message, Directory: account.Directory, Transition: account.transition,
 		ActiveRequests: account.active,
@@ -3070,6 +3119,9 @@ func (p *AccountPool) tryAcquireLocked(selection AccountSelection, now time.Time
 	if selection.IgnoreQuotaCooldown {
 		items := slices.Collect(candidates)
 		sort.SliceStable(items, func(left, right int) bool {
+			if a, b := p.accounts[items[left].index].Config.Priority, p.accounts[items[right].index].Config.Priority; a != b {
+				return a
+			}
 			return p.quotaHeadroomLocked(items[left], selection, now) > p.quotaHeadroomLocked(items[right], selection, now)
 		})
 		candidates = slices.Values(items)
@@ -3278,6 +3330,9 @@ func (p *AccountPool) selectionIndicesLocked(selection AccountSelection) ([]int,
 			p.orderedIndices[i] = i
 		}
 		sort.SliceStable(p.orderedIndices, func(left, right int) bool {
+			if a, b := p.accounts[p.orderedIndices[left]].Config.Priority, p.accounts[p.orderedIndices[right]].Config.Priority; a != b {
+				return a
+			}
 			a, b := p.accounts[p.orderedIndices[left]].ID, p.accounts[p.orderedIndices[right]].ID
 			if p.routingStrategy != "round-robin" && p.accountRankLocked(a) != p.accountRankLocked(b) {
 				return p.accountRankLocked(a) < p.accountRankLocked(b)
@@ -3323,18 +3378,25 @@ func (p *AccountPool) selectionIndicesLocked(selection AccountSelection) ([]int,
 }
 
 func (p *AccountPool) rotatedIndicesLocked(indices []int, scope string) iter.Seq[int] {
-	start := 0
-	if p.routingStrategy == "round-robin" {
-		last := p.lastPicked[scope]
-		start = sort.Search(len(indices), func(i int) bool { return p.accounts[indices[i]].ID > last })
-	}
+	boundary := p.priorityBoundaryLocked(indices)
 	return func(yield func(int) bool) {
-		for i := range len(indices) {
-			if !yield(indices[(start+i)%len(indices)]) {
-				return
+		for _, group := range [2][]int{indices[:boundary], indices[boundary:]} {
+			start := 0
+			if p.routingStrategy == "round-robin" {
+				last := p.lastPicked[scope]
+				start = sort.Search(len(group), func(i int) bool { return p.accounts[group[i]].ID > last })
+			}
+			for i := range len(group) {
+				if !yield(group[(start+i)%len(group)]) {
+					return
+				}
 			}
 		}
 	}
+}
+
+func (p *AccountPool) priorityBoundaryLocked(indices []int) int {
+	return sort.Search(len(indices), func(i int) bool { return !p.accounts[indices[i]].Config.Priority })
 }
 
 // accountRankLocked 返回账户在 ACCOUNT_ORDER 中的位置，未列出的账户排在最后

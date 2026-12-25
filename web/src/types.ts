@@ -24,6 +24,7 @@ export interface Account {
   id: string
   label: string
   enabled: boolean
+  priority?: boolean
   state: AccountState
   proxy: string
   egress: string
@@ -58,6 +59,7 @@ export interface AccountRefresh {
 export interface AccountDraft {
   label: string
   enabled: boolean
+  priority?: boolean
   proxy: string
   locale: string
   timezone: string
@@ -403,6 +405,8 @@ export interface ServiceConfig {
   google_search: boolean
   continuation_rewrite: boolean
   continuation_prompt: string
+  output_continuation_step: number
+  camoufox_browser_mode: 'isolated' | 'shared'
   strip_thought_signatures: boolean
   first_event_hedge: string
   first_event_hedge_models: string

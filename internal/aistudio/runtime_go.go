@@ -389,6 +389,15 @@ func (runtime *goWAARuntime) open(ctx context.Context, fingerprint map[string]an
 	platform, _ := fingerprint["navigator.platform"].(string)
 	runtime.clientDetails = clientDetails(appVersion, platform, runtime.userAgent)
 	runtime.cacheDirectory = filepath.Join(filepath.Dir(filepath.Dir(options.StorageStatePath)), appconfig.WAAInterpreterCacheName)
+	releaseNav, err := camoufoxnative.AcquirePrewarmNavigate(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if releaseNav != nil {
+			releaseNav()
+		}
+	}()
 	reportGoStartup(options, camoufoxnative.StartupLoadingAIStudio)
 	apiKey, document, err := runtime.loadPage(ctx)
 	if err != nil {
@@ -407,6 +416,10 @@ func (runtime *goWAARuntime) open(ctx context.Context, fingerprint map[string]an
 	}
 	if err := runtime.loadDocumentResources(ctx, document); err != nil {
 		return err
+	}
+	if releaseNav != nil {
+		releaseNav()
+		releaseNav = nil
 	}
 	documentTiming(runtime.profile.Navigation, time.Since(runtime.profile.NavigationStart))
 	go runtime.loadPageScripts(context.WithoutCancel(ctx))
@@ -1353,7 +1366,7 @@ func (runtime *goWAARuntime) proof(ctx context.Context, digest string, prompt st
 	var err error
 	switch {
 	case run:
-		proof, err = vm.RunProofAfter(ctx, digest, prompt, settings, pickedPause)
+		proof, err = vm.RunProofAfter(ctx, digest, prompt, nil, settings, pickedPause)
 	case input == proofSubmit:
 		proof, err = vm.SubmitProof(ctx, digest, prompt, submitted)
 	case rerun:

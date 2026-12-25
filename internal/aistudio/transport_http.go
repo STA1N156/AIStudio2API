@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -195,7 +194,7 @@ func (t *MakerSuiteHTTPTransport) UploadAssistantFile(ctx context.Context, accou
 	if err != nil {
 		return "", err
 	}
-	digest := sha256.Sum256(blob.Data)
+	digest := blob.SHA256()
 	hash := "sha256=" + base64.StdEncoding.EncodeToString(digest[:])
 	send := func(address string, header http.Header, body []byte) (http.Header, []byte, error) {
 		state, err := lease.ReloadStorageState()
@@ -245,7 +244,7 @@ func (t *MakerSuiteHTTPTransport) UploadAssistantFile(ctx context.Context, accou
 		return response.Header, raw, nil
 	}
 	header, _, err := send(aiStudioOrigin+"/_/upload", http.Header{
-		"X-Goog-Upload-Header-Content-Length": {strconv.Itoa(len(blob.Data))},
+		"X-Goog-Upload-Header-Content-Length": {strconv.Itoa(blob.Size())},
 		"X-Goog-Upload-Header-Content-Type":   {blob.MIME},
 		"X-Goog-Hash":                         {hash},
 		"X-Goog-Upload-Protocol":              {"resumable"},
@@ -263,7 +262,7 @@ func (t *MakerSuiteHTTPTransport) UploadAssistantFile(ctx context.Context, accou
 		"X-Goog-Hash":           {hash},
 		"X-Goog-Upload-Command": {"upload, finalize"},
 		"X-Goog-Upload-Offset":  {"0"},
-	}, blob.Data)
+	}, blob.Bytes())
 	if err != nil {
 		return "", err
 	}
@@ -378,6 +377,10 @@ func (t *MakerSuiteHTTPTransport) clientForProxy(proxyURL string) (*http.Client,
 	}
 	t.clients[proxyURL] = client
 	return client, nil
+}
+
+func (t *MakerSuiteHTTPTransport) clientForAccount(account *Account) (*http.Client, error) {
+	return t.clientForProxy(account.EffectiveProxy(t.globalProxy))
 }
 
 func prepareProtocolHeaders(

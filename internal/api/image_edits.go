@@ -132,7 +132,7 @@ func (s *server) imageGenerationMask(ctx context.Context, mask responsesImageMas
 	if contents[0].Parts[0].InlineData == nil {
 		return nil, fmt.Errorf("image_url must be a data URL or an http(s) URL")
 	}
-	return imageEditMask(contents[0].Parts[0].InlineData.Data)
+	return imageEditMask(contents[0].Parts[0].InlineData.Bytes())
 }
 
 // withImageMask 把遮罩与说明插入最后一个 user 轮最后一个媒体之后，该轮没有媒体时插在开头

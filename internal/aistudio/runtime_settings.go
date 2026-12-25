@@ -17,6 +17,13 @@ type pageSettings struct {
 	groundingOff, functions bool
 }
 
+func catalogThinkingLevel(level int64) int64 {
+	if level == 6 {
+		return 5
+	}
+	return level
+}
+
 // 官网用户在运行设置中两次操作之间的间隔，从上一次抬起或粘贴到指针移向下一处
 const (
 	// selectorPause 是点击模型选择卡片到指针移到模型面板中的一行

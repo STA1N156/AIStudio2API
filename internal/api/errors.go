@@ -363,6 +363,10 @@ func public400Message(status int, message string) string {
 }
 
 // publicErrorMessage 统一客户提示，在 5xx 错误原因前加官方英文开头。
+func publicReason(err error) string {
+	return publicErrorMessage(statusFromError(err), err.Error())
+}
+
 func publicErrorMessage(status int, message string) string {
 	message = public400Message(status, message)
 	if prefix := serverErrorPrefix(status); prefix != "" && !strings.HasPrefix(message, prefix) {

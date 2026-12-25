@@ -78,6 +78,7 @@ func newRuntime(
 		pool, accounts, requests, camoufoxPath, globalProxy, cfg.InitTimeout,
 		cfg.WarmWorkerLimit, cfg.MaxActiveWorkers, cfg.WarmStartupConcurrency,
 	)
+	workers.sharedBrowser = cfg.CamoufoxBrowserMode == "shared"
 	transport, err := aistudio.NewMakerSuiteHTTPTransport(aistudio.HTTPTransportOptions{
 		Pool: pool, Signer: aistudio.NewSigner(), Headers: workers, GlobalProxy: globalProxy,
 	})
@@ -106,7 +107,9 @@ func newRuntime(
 	pooled.StripThoughtSignatures = cfg.StripThoughtSignatures
 	pooled.ContinuationRewrite = cfg.ContinuationRewrite
 	pooled.ContinuationPrompt = cfg.ContinuationPrompt
+	pooled.OutputContinuationStep = int64(cfg.OutputContinuationStep)
 	service := newTrackedService(lifecycle, pooled, pool, requests, workers, cfg.RequestTimeout)
+	service.outputStep = int64(cfg.OutputContinuationStep)
 	service.buildNativeNonstream = cfg.BuildNativeNonstream
 	service.hedgeAuto, service.hedgeAfter, _ = config.ParseFirstEventHedge(cfg.FirstEventHedge)
 	service.hedgeModels = config.ModelList(cfg.FirstEventHedgeModels)
@@ -148,6 +151,7 @@ type trackedService struct {
 	requests             *requestRegistry
 	workers              *accountWorkerManager
 	timeout              time.Duration
+	outputStep           int64
 	state                atomic.Int32
 	lifecycleMu          sync.Mutex
 	transitionDone       chan struct{}
@@ -210,7 +214,7 @@ func newTrackedService(
 ) *trackedService {
 	catalog := service.(modelCatalogService)
 	return &trackedService{
-		lifecycle: lifecycle, service: service, catalog: catalog, pool: pool, requests: requests, workers: workers,
+		lifecycle: lifecycle, service: service, catalog: catalog, pool: pool, requests: requests, workers: workers, outputStep: 32768,
 		timeout: timeout, modelRetries: make(map[string]struct{}), catalogRoundWake: make(chan struct{}, 1),
 		maxAccountSwitches: config.DefaultMaxAccountSwitches,
 	}
@@ -1480,6 +1484,9 @@ func (service *trackedService) acquireWarmLease(ctx context.Context, selection a
 		}
 		if waiter == nil {
 			waiter = dispatch.join(dispatchKey(selection))
+			if waiter == nil {
+				return nil, modelQueueFullError{}
+			}
 			defer dispatch.leave(waiter)
 		}
 		if !dispatch.turn(waiter) {
@@ -1521,16 +1528,27 @@ func (service *trackedService) acquireWarmLease(ctx context.Context, selection a
 		if len(warmAvailable) > 0 && preferred == "" {
 			candidate := selection
 			candidate.AllowedAccountIDs = warmAvailable
+			if !slices.Contains(warmAvailable, selection.PreferredAccountID) {
+				if priority := service.pool.PriorityAccountIDs(warmAvailable); len(priority) > 0 {
+					candidate.AllowedAccountIDs = priority
+				}
+			}
 			// 会话粘性没有指定账户时先选没有请求在等待或生成 proof 的账户，同账户的 proof 不排队
 			var lease *aistudio.AccountLease
 			var acquireErr error
-			if idle := service.pool.WithoutPendingProofs(warmAvailable); len(idle) > 0 && len(idle) < len(warmAvailable) &&
+			eligible := candidate.AllowedAccountIDs
+			if idle := service.pool.WithoutPendingProofs(eligible); len(idle) > 0 && len(idle) < len(eligible) &&
 				!slices.Contains(warmAvailable, selection.PreferredAccountID) {
 				candidate.AllowedAccountIDs = idle
 				lease, _, acquireErr = service.pool.TryAcquireFor(ctx, candidate)
-				candidate.AllowedAccountIDs = warmAvailable
+				candidate.AllowedAccountIDs = eligible
 			}
 			if lease == nil && acquireErr == nil {
+				lease, _, acquireErr = service.pool.TryAcquireFor(ctx, candidate)
+			}
+			if lease == nil && len(eligible) < len(warmAvailable) && (acquireErr == nil ||
+				errors.Is(acquireErr, aistudio.ErrNoEligibleAccount) || errors.Is(acquireErr, aistudio.ErrAccountNotFound)) {
+				candidate.AllowedAccountIDs = warmAvailable
 				lease, _, acquireErr = service.pool.TryAcquireFor(ctx, candidate)
 			}
 			if errors.Is(acquireErr, aistudio.ErrAccountNotFound) && !fixedAccount {
@@ -1995,7 +2013,7 @@ func (service *trackedService) generateWithRetry(
 ) {
 	requestedAccountID := strings.TrimSpace(request.AccountID)
 	modelID := strings.TrimPrefix(strings.TrimSpace(request.Model), "models/")
-	continuationRounds := service.pool.OutputContinuationRounds(modelID, request.Config.MaxOutputTokens)
+	continuationRounds := service.pool.OutputContinuationRounds(modelID, request.Config.MaxOutputTokens, service.outputStep)
 	unbound := requestedAccountID == "" && resourceID == ""
 	fileBound := requestedAccountID == "" && resourceID != ""
 	retry := &generateRetry{maxAttempts: 1, recoveredWorker: make(map[string]struct{}), buildOnly: aistudio.RequestBuildOnly(request)}

@@ -687,8 +687,26 @@ func (admin *runtimeAdmin) UpdateAccount(ctx context.Context, accountID string, 
 	if err != nil {
 		return api.AdminAccount{}, err
 	}
+	accountConfig.Priority = current.Priority
+	if input.Priority != nil {
+		accountConfig.Priority = *input.Priority
+	}
+	if current.Enabled == accountConfig.Enabled && current.Priority != accountConfig.Priority &&
+		current.Proxy == accountConfig.Proxy && current.Locale == accountConfig.Locale && current.Timezone == accountConfig.Timezone {
+		if err := admin.pool.SetPriority(accountID, accountConfig.Priority); err != nil {
+			return api.AdminAccount{}, accountOperationError(err)
+		}
+		if accountConfig.Priority && current.Enabled && admin.service.State() == "RUNNING" {
+			if model, err := admin.pool.BootstrapModel(accountID); err == nil {
+				admin.workers.expandInBackground(accountID, model)
+			}
+		}
+		status, _ := admin.Status(ctx)
+		admin.publishRuntimeSnapshot(ctx, status)
+		return admin.account(accountID)
+	}
 	if current.Enabled != accountConfig.Enabled && current.Proxy == accountConfig.Proxy &&
-		current.Locale == accountConfig.Locale && current.Timezone == accountConfig.Timezone {
+		current.Locale == accountConfig.Locale && current.Timezone == accountConfig.Timezone && current.Priority == accountConfig.Priority {
 		return admin.setAccountEnabled(accountID, accountConfig.Enabled)
 	}
 	admin.cancelTransition(accountID)
@@ -1104,7 +1122,8 @@ func accountStatusDTO(status aistudio.AccountStatus) api.AdminAccount {
 	return api.AdminAccount{
 		DeniedModels: status.DeniedModels,
 		ID:           status.ID, Label: status.Label, Enabled: status.Enabled, State: string(status.State),
-		Proxy: status.Proxy, Egress: status.Egress, Locale: status.Locale, Timezone: status.Timezone,
+		Priority: status.Priority,
+		Proxy:    status.Proxy, Egress: status.Egress, Locale: status.Locale, Timezone: status.Timezone,
 		Models: status.Models, BenefitTier: status.BenefitTier, Message: status.Message,
 		Transition: string(status.Transition), ActiveRequests: status.ActiveRequests,
 	}
@@ -1159,6 +1178,12 @@ func (admin *runtimeAdmin) UpdateRuntimeConfig(_ context.Context, value api.Runt
 	if err != nil {
 		return api.RuntimeConfig{}, err
 	}
+	if value.OutputContinuationStep == 0 {
+		value.OutputContinuationStep = saved.OutputContinuationStep
+	}
+	if value.CamoufoxBrowserMode == "" {
+		value.CamoufoxBrowserMode = saved.CamoufoxBrowserMode
+	}
 	password := saved.AdminPassword
 	if value.AdminPassword != nil {
 		password = *value.AdminPassword
@@ -1182,6 +1207,7 @@ func (admin *runtimeAdmin) UpdateRuntimeConfig(_ context.Context, value api.Runt
 		NonstreamKeepalive:   value.NonstreamKeepalive, FakeStream: value.FakeStream, YouTubeLinks: value.YouTubeLinks,
 		SearchModelAliases: value.SearchModelAliases, DiscoverHiddenModels: value.DiscoverHiddenModels, GoogleSearch: value.GoogleSearch, StripThoughtSignatures: value.StripThoughtSignatures,
 		ContinuationRewrite: value.ContinuationRewrite, ContinuationPrompt: strings.TrimSpace(value.ContinuationPrompt),
+		OutputContinuationStep: value.OutputContinuationStep, CamoufoxBrowserMode: value.CamoufoxBrowserMode,
 		FirstEventHedge: strings.ToLower(strings.TrimSpace(value.FirstEventHedge)), FirstEventHedgeModels: strings.TrimSpace(value.FirstEventHedgeModels), AuthStates: value.AuthStates, ListenAddr: value.ListenAddr, PreviewListenAddr: value.PreviewListenAddr,
 		ProxyAPIKey: value.APIKey, Proxy: value.Proxy, InitTimeout: initTimeout, RequestTimeout: requestTimeout,
 		WarmWorkerLimit: value.WarmWorkerLimit, MaxActiveWorkers: value.MaxActiveWorkers,
@@ -1602,6 +1628,7 @@ func runtimeConfigDTO(cfg config.Config) api.RuntimeConfig {
 		NonstreamKeepalive:   cfg.NonstreamKeepalive, FakeStream: cfg.FakeStream, YouTubeLinks: cfg.YouTubeLinks,
 		SearchModelAliases: cfg.SearchModelAliases, DiscoverHiddenModels: cfg.DiscoverHiddenModels, GoogleSearch: cfg.GoogleSearch, StripThoughtSignatures: cfg.StripThoughtSignatures,
 		ContinuationRewrite: cfg.ContinuationRewrite, ContinuationPrompt: cfg.ContinuationPrompt,
+		OutputContinuationStep: cfg.OutputContinuationStep, CamoufoxBrowserMode: cfg.CamoufoxBrowserMode,
 		FirstEventHedge: cfg.FirstEventHedge, FirstEventHedgeModels: cfg.FirstEventHedgeModels, AuthStates: cfg.AuthStates, ListenAddr: cfg.ListenAddr, APIKey: cfg.ProxyAPIKey,
 		ActiveListenAddr: cfg.ListenAddr, ActiveAPIKey: cfg.ProxyAPIKey,
 		PreviewListenAddr: cfg.PreviewListenAddr, ActivePreviewListenAddr: cfg.PreviewListenAddr,

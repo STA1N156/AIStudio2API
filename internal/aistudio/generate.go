@@ -30,6 +30,15 @@ type tokenCountResult struct {
 
 // EncodeGenerateContentRequest 编码 GenerateContent 数组
 func EncodeGenerateContentRequest(request GenerateRequest, defaults GenerationDefaults, runtime RequestContext) ([]byte, error) {
+	wire, err := buildGenerateContentWire(request, defaults, runtime)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(wire)
+}
+
+func buildGenerateContentWire(request GenerateRequest, defaults GenerationDefaults, runtime RequestContext) ([]any, error) {
+	request = request.withWireFunctionNames()
 	tools, explicitTools, err := encodeRequestedTools(request.Tools)
 	if err != nil {
 		return nil, err
@@ -51,7 +60,7 @@ func EncodeGenerateContentRequest(request GenerateRequest, defaults GenerationDe
 		request.System = append(slices.Clone(request.System), describedSchema("", request.Config.responseSchema()))
 	}
 	if defaults.ContinuedOutputTokens > 0 {
-		config = continueGenerationConfig(config, request.continuationRound)
+		config = continueGenerationConfig(config, request.continuationRound, request.continuationStep)
 	}
 	serverSideTools := explicitTools && playgroundServerSteps(request.Tools, defaults.ImageRoute)
 	if !explicitTools && defaults.OutputResolution {
@@ -110,7 +119,7 @@ func EncodeGenerateContentRequest(request GenerateRequest, defaults GenerationDe
 	if request.continuationToken != "" {
 		wire[16] = request.continuationToken
 	}
-	return json.Marshal(wire)
+	return wire, nil
 }
 
 // groundingTool 判断编码后的工具是 Google 搜索或地图检索工具，账户时区只随这两类工具发送
@@ -138,13 +147,24 @@ func encodeRetrievalConfig(config *RetrievalConfig, timezone string) []any {
 }
 
 // continueGenerationConfig 为自动续写模型开启续写，并把输出总上限换算为第 round 轮的累计上限
-func continueGenerationConfig(config []any, round int) []any {
+func continuationStep(step int64) int64 {
+	if step > 0 {
+		return step
+	}
+	return continuationRoundTokens
+}
+
+func continueGenerationConfig(config []any, round int, steps ...int64) []any {
+	step := int64(continuationRoundTokens)
+	if len(steps) > 0 {
+		step = continuationStep(steps[0])
+	}
 	for len(config) < 46 {
 		config = append(config, nil)
 	}
 	config[45] = int64(1)
 	if total, ok := config[3].(int64); ok {
-		config[3] = min(total, int64(round+1)*continuationRoundTokens)
+		config[3] = min(total, int64(round+1)*step)
 	}
 	return config
 }
@@ -1271,7 +1291,7 @@ func (c *Client) sendPlayground(ctx context.Context, request GenerateRequest, en
 	}
 	request.continuationProof = response.Proof
 	return response, func(source io.Reader, emit func(Event) error) error {
-		return c.decodePlaygroundRounds(ctx, request, entry.defaults, runtime, source, restoreFunctionNames(request.Tools.Functions, emit), switched)
+		return c.decodePlaygroundRounds(ctx, request, entry.defaults, runtime, source, restoreFunctionNames(request.Tools.Functions, emit, request.Contents), switched)
 	}, nil
 }
 
@@ -1305,7 +1325,7 @@ func (c *Client) decodePlaygroundRounds(ctx context.Context, request GenerateReq
 		if len(request.System) > 0 || request.SystemTail != "" {
 			decoder.systemRoleTokens = 1
 		}
-		decoder.continueAtMaxTokens = int64(request.continuationRound+1)*continuationRoundTokens < total
+		decoder.continueAtMaxTokens = int64(request.continuationRound+1)*continuationStep(request.continuationStep) < total
 		forward := emit
 		if previous != nil {
 			forward = func(event Event) error {

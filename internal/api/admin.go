@@ -186,6 +186,7 @@ type AdminAccount struct {
 	ID           string            `json:"id"`
 	Label        string            `json:"label"`
 	Enabled      bool              `json:"enabled"`
+	Priority     bool              `json:"priority"`
 	State        string            `json:"state"`
 	Proxy        string            `json:"proxy"`
 	Egress       string            `json:"egress"`
@@ -209,6 +210,7 @@ type AdminAccountSummary struct {
 	ID               string `json:"id"`
 	Label            string `json:"label"`
 	Enabled          bool   `json:"enabled"`
+	Priority         bool   `json:"priority"`
 	State            string `json:"state"`
 	Proxy            string `json:"proxy"`
 	Egress           string `json:"egress"`
@@ -258,6 +260,7 @@ type AdminAccountRefresh struct {
 type AccountInput struct {
 	Label    string `json:"label"`
 	Enabled  bool   `json:"enabled"`
+	Priority *bool  `json:"priority,omitempty"`
 	Proxy    string `json:"proxy"`
 	Locale   string `json:"locale"`
 	Timezone string `json:"timezone"`
@@ -334,6 +337,8 @@ type RuntimeConfig struct {
 	FirstEventHedgeModels     string               `json:"first_event_hedge_models"`
 	ContinuationRewrite       bool                 `json:"continuation_rewrite"`
 	ContinuationPrompt        string               `json:"continuation_prompt"`
+	OutputContinuationStep    int                  `json:"output_continuation_step"`
+	CamoufoxBrowserMode       string               `json:"camoufox_browser_mode"`
 	LogFile                   bool                 `json:"log_file"`
 	LogMaxTotalMB             int                  `json:"log_max_total_mb"`
 	AuthStates                string               `json:"auth_states"`

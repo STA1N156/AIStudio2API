@@ -21,12 +21,14 @@ func TestCatalogModelInteractionRoutes(t *testing.T) {
 		name             string
 		kind             int
 		chat, background bool
+		speech           bool
 		wantStream       bool
 	}{
 		{name: "model with a background flag", kind: 2, chat: true, background: true},
 		{name: "chat wins over conflicting agent metadata", kind: 1, chat: true, background: true},
 		{name: "background without a type", background: true},
 		{name: "streaming media model", kind: 2, wantStream: true},
+		{name: "speech uses GenerateContent", kind: 2, speech: true},
 		{name: "dedicated agent uses model field too", kind: 1, background: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -35,6 +37,9 @@ func TestCatalogModelInteractionRoutes(t *testing.T) {
 			row[6] = 1024
 			if tc.chat {
 				row[64] = []int{1}
+			}
+			if tc.speech {
+				row[64] = []int{37}
 			}
 			var kind any
 			if tc.kind != 0 {

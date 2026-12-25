@@ -6,6 +6,10 @@ export { default as serverMessages } from '../../../internal/i18n/messages/ja.js
 // messages 是界面文案与管理接口错误码文案
 export const messages: Record<TranslationKey, string> = {
   'auth.username': 'ユーザー名',
+  'settings.outputContinuationStep': '継続ごとの出力上限',
+  'settings.camoufoxBrowserMode': 'ブラウザーモード',
+  'settings.browserIsolated': '個別',
+  'settings.browserShared': '共有',
   'auth.password': 'パスワード',
   'auth.login': 'ログイン',
   'auth.remember': '30 日間ログインしたままにする',
@@ -201,6 +205,10 @@ export const messages: Record<TranslationKey, string> = {
   'accounts.syncing': '有効化中 · モデルを同期',
   'accounts.refreshFailed': '更新失敗',
   'accounts.saved': 'アカウントを保存しました',
+  'accounts.prioritize': '優先使用',
+  'accounts.unprioritize': '優先を解除',
+  'accounts.onlyPriority': '優先アカウントのみ',
+  'accounts.priorityUpdated': '{count} 件更新、{failed} 件失敗',
   'accounts.remoteAdd': 'リモートで追加',
   'accounts.remoteHttps':
     'コマンドには HTTPS アドレスが必要です。インスタンスの HTTPS アドレスでこのページを開いてください',

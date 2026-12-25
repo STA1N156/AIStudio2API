@@ -62,6 +62,7 @@ type server struct {
 	pairing           *pairingTokens
 	loginViews        *loginViews
 	accountTasks      *accountTasks
+	liveInteractions  *liveInteractionStore
 	// background 按响应 ID 保存进行中的 Responses 后台响应
 	background sync.Map
 	// media 是媒体 URL 模式的生成媒体目录
@@ -75,7 +76,8 @@ func NewHandler(service aistudio.Service, config Config) http.Handler {
 	s := &server{
 		service: service, config: config, responseStates: newResponseStateStore(config.States), uploads: newGeminiUploads(), caches: newGeminiCaches(),
 		thoughtSignatures: newThoughtSignatureStore(), pairing: &pairingTokens{}, loginViews: &loginViews{}, accountTasks: &accountTasks{},
-		media: &mediaStore{dir: config.MediaDir, limit: config.MediaLimit},
+		media:            &mediaStore{dir: config.MediaDir, limit: config.MediaLimit},
+		liveInteractions: newLiveInteractionStore(),
 	}
 	if config.MediaDir != "" {
 		if err := s.media.trim(); err != nil {
@@ -110,6 +112,15 @@ func NewHandler(service aistudio.Service, config Config) http.Handler {
 	public.HandleFunc("DELETE /v1beta/interactions/{id}", s.handleInteractionDelete)
 	public.HandleFunc("POST /v1/interactions/{id}/cancel", s.handleInteractionCancel)
 	public.HandleFunc("POST /v1beta/interactions/{id}/cancel", s.handleInteractionCancel)
+	for _, version := range []string{"v1", "v1beta"} {
+		public.HandleFunc("GET /"+version+"/interactions/live", s.handleLiveInteractions)
+		public.HandleFunc("POST /"+version+"/interactions/{id}/auth_tokens", s.handleLiveInteractionToken)
+		public.HandleFunc("DELETE /"+version+"/interactions/{id}/auth_tokens/{token}", s.handleLiveInteractionTokenDelete)
+		public.HandleFunc("POST /"+version+"/interactions/{action}", s.handleInteractionAction)
+	}
+	for _, version := range []string{"v1", "v1beta", "v1alpha"} {
+		public.HandleFunc("GET /ws/google.ai.generativelanguage."+version+".GenerativeService.BidiGenerateContent", s.handleGeminiLiveStandard)
+	}
 	public.HandleFunc("POST /v1/files", s.handleFileUpload)
 	public.HandleFunc("GET /v1/files", geminiOr(s.handleGeminiFileList, s.handleFileList))
 	public.HandleFunc("GET /v1/files/{file}", geminiOr(s.handleGeminiFileGet, s.handleFileGet))
@@ -158,8 +169,10 @@ func NewHandler(service aistudio.Service, config Config) http.Handler {
 	root.Handle("GET /health", corsMiddleware(http.HandlerFunc(s.handleHealth)))
 	publicHandler := requestAdmissionMiddleware(config.RequestLimits, emptyOutputPolicyMiddleware(bodyLimitMiddleware(browserOriginMiddleware(config.APIKey, authMiddleware(config.APIKey, apiKeyContextMiddleware(config.APIKey, accountContextMiddleware(requestBodyMiddleware(config.Ledger, waitLaunchMiddleware(config.WaitLaunch, public))))))), config.AllowEmptyOutput))
 	loggedHandler := requestLoggingMiddleware(config.Admin, corsMiddleware(publicHandler))
+	loggedHandler = liveTokenMiddleware(s.liveInteractions, loggedHandler)
 	root.Handle("/v1/", loggedHandler)
 	root.Handle("/v1beta/", loggedHandler)
+	root.Handle("/ws/", loggedHandler)
 	root.Handle("/upload/", requestLoggingMiddleware(config.Admin, corsMiddleware(s.geminiUploadHandler(publicHandler))))
 	root.Handle("/api/", newAdminAuth(config).handler(control))
 	if config.MediaDir != "" {

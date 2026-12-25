@@ -139,6 +139,8 @@ type Config struct {
 	FirstEventHedgeModels  string
 	ContinuationRewrite    bool
 	ContinuationPrompt     string
+	OutputContinuationStep int
+	CamoufoxBrowserMode    string
 	AuthStates             string
 	ListenAddr             string
 	PreviewListenAddr      string
@@ -195,6 +197,8 @@ func Default() Config {
 		FirstEventHedgeModels:  DefaultFirstEventHedgeModels,
 		ContinuationRewrite:    true,
 		ContinuationPrompt:     DefaultContinuationPrompt,
+		OutputContinuationStep: 32768,
+		CamoufoxBrowserMode:    "isolated",
 		AuthStates:             defaultAuthStates,
 		ListenAddr:             defaultListenAddr,
 		PreviewListenAddr:      defaultPreviewListenAddr,
@@ -261,6 +265,8 @@ var configSetters = map[string]func(*Config, string) error{
 	"FIRST_EVENT_HEDGE":        textSetter(func(c *Config) *string { return &c.FirstEventHedge }, lowerTrim),
 	"FIRST_EVENT_HEDGE_MODELS": textSetter(func(c *Config) *string { return &c.FirstEventHedgeModels }, strings.TrimSpace),
 	"CONTINUATION_PROMPT":      textSetter(func(c *Config) *string { return &c.ContinuationPrompt }, strings.TrimSpace),
+	"OUTPUT_CONTINUATION_STEP": intSetter("OUTPUT_CONTINUATION_STEP", func(c *Config) *int { return &c.OutputContinuationStep }),
+	"CAMOUFOX_BROWSER_MODE":    textSetter(func(c *Config) *string { return &c.CamoufoxBrowserMode }, lowerTrim),
 	"AISTUDIO_AUTH_STATES":     textSetter(func(c *Config) *string { return &c.AuthStates }, strings.TrimSpace),
 	"LISTEN_ADDR":              textSetter(func(c *Config) *string { return &c.ListenAddr }, strings.TrimSpace),
 	"PREVIEW_LISTEN_ADDR":      textSetter(func(c *Config) *string { return &c.PreviewListenAddr }, strings.TrimSpace),
@@ -468,6 +474,18 @@ var configChecks = []configCheck{
 		}
 		return nil
 	}},
+	{[]string{"OUTPUT_CONTINUATION_STEP"}, func(c Config) error {
+		if c.OutputContinuationStep < 1 || c.OutputContinuationStep > 1048576 {
+			return fmt.Errorf("OUTPUT_CONTINUATION_STEP 必须是 1 到 1048576 的整数")
+		}
+		return nil
+	}},
+	{[]string{"CAMOUFOX_BROWSER_MODE"}, func(c Config) error {
+		if c.CamoufoxBrowserMode != "isolated" && c.CamoufoxBrowserMode != "shared" {
+			return fmt.Errorf("CAMOUFOX_BROWSER_MODE 必须是 isolated 或 shared")
+		}
+		return nil
+	}},
 	{[]string{"FIRST_EVENT_HEDGE"}, func(c Config) error {
 		_, _, err := ParseFirstEventHedge(c.FirstEventHedge)
 		return err
@@ -657,6 +675,8 @@ func (c Config) envValues() map[string]string {
 		"FIRST_EVENT_HEDGE_MODELS": c.FirstEventHedgeModels,
 		"CONTINUATION_REWRITE":     strconv.FormatBool(c.ContinuationRewrite),
 		"CONTINUATION_PROMPT":      c.ContinuationPrompt,
+		"OUTPUT_CONTINUATION_STEP": strconv.Itoa(c.OutputContinuationStep),
+		"CAMOUFOX_BROWSER_MODE":    c.CamoufoxBrowserMode,
 		"AISTUDIO_AUTH_STATES":     c.AuthStates,
 		"LISTEN_ADDR":              c.ListenAddr,
 		"PREVIEW_LISTEN_ADDR":      c.PreviewListenAddr,

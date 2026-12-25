@@ -607,7 +607,7 @@ func (runtime *goWAARuntime) inlined(ctx context.Context, rerun bool, files []in
 	}
 	model := runtime.elements.pageModel()
 	for _, file := range files {
-		data := []any{file.blob.MIME, base64.StdEncoding.EncodeToString(file.blob.Data), nil, nil, nil, file.name}
+		data := []any{file.blob.MIME, Base64JSON(file.blob), nil, nil, nil, file.name}
 		body, _ := json.Marshal([]any{model, nil, []any{model, []any{[]any{[]any{[]any{nil, nil, data}}, "user"}}}})
 		if counted, err := count(ctx, body); err == nil {
 			tokens, _ := ParseTokenCount(bytes.NewReader(counted))

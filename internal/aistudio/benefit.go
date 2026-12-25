@@ -1,10 +1,16 @@
 package aistudio
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 )
+
+func NoMoreEligibleAccounts(err error) bool {
+	var access *ModelAccessError
+	return errors.Is(err, ErrNoEligibleAccount) || errors.As(err, &access)
+}
 
 // BenefitTier 表示 AI Studio 返回的账户权益等级
 type BenefitTier int64

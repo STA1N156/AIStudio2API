@@ -190,7 +190,7 @@ func newCapacityPage(b *testing.B) *capacityPage {
 		if err == nil {
 			defer cx.Close()
 			var global mozjs.Handle
-			global, err = cx.NewGlobal(0, "UTC")
+			global, err = cx.NewGlobal(0, "UTC", "")
 			if err == nil {
 				defer cx.Release(global)
 				_, err = cx.Evaluate(global, "globalThis.payload = new Uint8Array(4*1024*1024); payload.fill(1); 0", "load.js", 1)

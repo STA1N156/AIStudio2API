@@ -29,11 +29,13 @@ type accountWorkerManager struct {
 	refresher      *authRuntimeRefresher
 	proxyFailed    func(proxy string, accountID string, err error)
 	camoufox       string
+	sharedBrowser  bool
 	globalProxy    string
 	initTimeout    time.Duration
 	warmTarget     atomic.Int64
 	maxActive      atomic.Int64
 	startup        startupLimiter
+	egressNav      egressNavGate
 	lifecycle      context.Context
 	cancel         context.CancelFunc
 	closed         bool
@@ -654,6 +656,7 @@ func (manager *accountWorkerManager) workerConfigFor(
 		Timezone:         config.Timezone,
 		Proxy:            proxy,
 		Headless:         true,
+		SharedBrowser:    manager.sharedBrowser,
 		AuthUser:         config.AuthUser,
 	}
 }
@@ -1756,11 +1759,16 @@ func (manager *accountWorkerManager) fillWarm(ctx context.Context, first chan<- 
 		pendingBusy := err == nil && len(groups.StandbyBusy) > 0
 		if err == nil {
 			ready := groups.StandbyReady[:max(0, min(launch, len(groups.StandbyReady)))]
+			resolveIP := len(ready) > 0 && manager.hasMultipleAccountProxies()
 			for _, accountID := range ready {
 				starting[accountID] = struct{}{}
 				launched++
+				proxy := manager.accountProxy(accountID)
+				warmCtx := camoufoxnative.WithPrewarmNavigateGate(ctx, func(navCtx context.Context) (func(), error) {
+					return manager.egressNav.acquire(navCtx, proxy, resolveIP)
+				})
 				go func() {
-					_, err := manager.Worker(ctx, accountID, "")
+					_, err := manager.Worker(warmCtx, accountID, "")
 					results <- warmResult{accountID: accountID, err: err}
 				}()
 			}

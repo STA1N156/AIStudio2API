@@ -250,7 +250,7 @@ func SetAccessLogGenerationInput(ctx context.Context, request aistudio.GenerateR
 			textChars += utf8.RuneCountInString(part.Text)
 			if part.InlineData != nil {
 				media++
-				mediaBytes += int64(len(part.InlineData.Data))
+				mediaBytes += int64(part.InlineData.Size())
 			}
 			if part.ExternalMedia != nil {
 				media++

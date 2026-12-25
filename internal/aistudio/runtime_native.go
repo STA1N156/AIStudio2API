@@ -157,7 +157,7 @@ func (worker *NativeWorker) Prepare(ctx context.Context, request ProtectedReques
 		}
 		return PreparedProtectedRequest{Body: request.Body, Headers: headers, PagePrompt: request.PagePrompt}, nil
 	}
-	start, end, err := arrayElementSpan(request.Body, request.ProofField-1)
+	start, end, err := proofSpan(request)
 	if err != nil {
 		return PreparedProtectedRequest{}, fmt.Errorf("受保护请求缺少 WAA field %d: %w", request.ProofField, err)
 	}
@@ -185,6 +185,13 @@ func (worker *NativeWorker) Prepare(ctx context.Context, request ProtectedReques
 	body := make([]byte, 0, len(request.Body)-(end-start)+len(encoded))
 	body = append(append(append(body, request.Body[:start]...), encoded...), request.Body[end:]...)
 	return PreparedProtectedRequest{Body: body, Headers: headers, Proof: proof, PagePrompt: page}, nil
+}
+
+func proofSpan(request ProtectedRequest) (int, int, error) {
+	if request.ProofAt > 0 && request.ProofAt+4 <= len(request.Body) && string(request.Body[request.ProofAt:request.ProofAt+4]) == "null" {
+		return request.ProofAt, request.ProofAt + 4, nil
+	}
+	return arrayElementSpan(request.Body, request.ProofField-1)
 }
 
 // pageRunner 是按 GenerateContent 正文点击 Run 或 Rerun 后取 proof 的 workerRuntime，返回 proof 与粘贴进页面的提示词

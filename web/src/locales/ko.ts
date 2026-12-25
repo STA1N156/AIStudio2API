@@ -6,6 +6,10 @@ export { default as serverMessages } from '../../../internal/i18n/messages/ko.js
 // messages 是界面文案与管理接口错误码文案
 export const messages: Record<TranslationKey, string> = {
   'auth.username': '사용자 이름',
+  'settings.outputContinuationStep': '이어쓰기 출력 한도',
+  'settings.camoufoxBrowserMode': '브라우저 모드',
+  'settings.browserIsolated': '개별',
+  'settings.browserShared': '공유',
   'auth.password': '비밀번호',
   'auth.login': '로그인',
   'auth.remember': '30일 동안 로그인 유지',
@@ -198,6 +202,10 @@ export const messages: Record<TranslationKey, string> = {
   'accounts.syncing': '사용 설정 중 · 모델 동기화',
   'accounts.refreshFailed': '새로고침 실패',
   'accounts.saved': '계정을 저장했습니다',
+  'accounts.prioritize': '우선 사용',
+  'accounts.unprioritize': '우선 사용 해제',
+  'accounts.onlyPriority': '우선 계정만 표시',
+  'accounts.priorityUpdated': '{count}개 업데이트, {failed}개 실패',
   'accounts.remoteAdd': '원격으로 추가',
   'accounts.remoteHttps':
     '명령에는 HTTPS 주소가 필요합니다. 인스턴스의 HTTPS 주소로 이 페이지를 여세요',

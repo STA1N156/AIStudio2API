@@ -24,6 +24,10 @@ export const messages = {
   'settings.continuationRewriteHelp':
     '以 assistant 消息结尾的请求，在不支持原生续写的模型上改为续写请求；关闭时原样发送，上游拒绝时返回其错误',
   'settings.continuationPrompt': '续写提示词',
+  'settings.outputContinuationStep': '长输出每轮上限',
+  'settings.camoufoxBrowserMode': '浏览器模式',
+  'settings.browserIsolated': '独立浏览器',
+  'settings.browserShared': '共享浏览器',
   'settings.continuationPromptHelp':
     '改写时与末尾的 assistant 消息一起写入系统指令；留空时末尾的 assistant 消息改作 user 消息发送',
   'settings.stripThoughtSignatures': '剥离历史思考签名',
@@ -182,6 +186,10 @@ export const messages = {
   'accounts.syncing': '启用中 · 同步模型目录',
   'accounts.refreshFailed': '刷新失败',
   'accounts.saved': '账户已保存',
+  'accounts.prioritize': '优先使用',
+  'accounts.unprioritize': '取消优先',
+  'accounts.onlyPriority': '只看优先账号',
+  'accounts.priorityUpdated': '已更新 {count} 个账号，失败 {failed} 个',
   'accounts.remoteAdd': '远程添加',
   'accounts.remoteHttps': '命令需要 HTTPS 地址，请用实例的 HTTPS 地址打开本页',
   'accounts.remoteSource': '账户来源',

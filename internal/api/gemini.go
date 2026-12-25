@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
@@ -1043,13 +1042,12 @@ func mapGeminiParts(input []geminiPart) ([]aistudio.Part, bool, error) {
 			if mime == "" || inline.Data == "" {
 				return nil, false, fmt.Errorf("inlineData requires mimeType and data")
 			}
-			data, err := decodeBase64Flexible(inline.Data)
+			blob, err := decodeInlineBlob(mime, inline.DisplayName, []byte(inline.Data))
 			if err != nil {
 				return nil, false, fmt.Errorf("inlineData.data: %w", err)
 			}
-			mimeType, data := normalizeImagePayload(attachmentMIME(mime, inline.DisplayName, data), data)
 			parts = append(parts, aistudio.Part{
-				InlineData:       aistudio.NewBlob(mimeType, data),
+				InlineData:       blob,
 				ThoughtSignature: part.ThoughtSignature,
 				VideoMetadata:    video, MediaProcessing: processing, DisplayName: inline.DisplayName, MediaResolution: resolution,
 			})
@@ -1476,7 +1474,7 @@ func geminiOutputPart(part aistudio.Part) map[string]any {
 		value = map[string]any{"codeExecutionResult": part.CodeExecutionResult}
 	case part.InlineData != nil:
 		value = map[string]any{"inlineData": map[string]any{
-			"mimeType": part.InlineData.MIME, "data": base64.StdEncoding.EncodeToString(part.InlineData.Data),
+			"mimeType": part.InlineData.MIME, "data": aistudio.Base64JSON(part.InlineData),
 		}}
 	case part.ExternalMedia != nil:
 		value = map[string]any{"fileData": map[string]any{"mimeType": part.ExternalMedia.MIME, "fileUri": part.ExternalMedia.URL}}

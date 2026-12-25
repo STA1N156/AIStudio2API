@@ -24,6 +24,7 @@ import (
 	// nativewebp 为 image.Decode 注册 WebP 解码器
 	_ "github.com/HugoSmits86/nativewebp"
 	"github.com/Mag1cFall/AIStudio2API/internal/aistudio"
+	"github.com/Mag1cFall/AIStudio2API/internal/base64simd"
 	"github.com/Mag1cFall/AIStudio2API/internal/imagecodec"
 	jpegdecode "github.com/Mag1cFall/AIStudio2API/internal/imagecodec/jpeg"
 	"github.com/Mag1cFall/AIStudio2API/internal/imagecodec/libwebp"
@@ -730,6 +731,34 @@ func wavPCM(media aistudio.Blob) (aistudio.Blob, error) {
 }
 
 // decodeBase64Flexible 根据字母表和填充形式解码 Base64 与 Data URL
+func decodeBase64Bytes(raw []byte) ([]byte, error) {
+	return decodeBase64Flexible(string(raw))
+}
+
+func decodeInlineBlob(mimeType, name string, raw []byte) (*aistudio.Blob, error) {
+	raw = bytes.TrimSpace(raw)
+	if bytes.HasPrefix(raw, []byte("data:")) {
+		if at := bytes.IndexByte(raw, ','); at >= 0 {
+			raw = raw[at+1:]
+		}
+	}
+	if len(raw) > 64*1024 && base64simd.Validate(raw) {
+		var head [516]byte
+		n, _ := base64simd.Decode(head[:], raw[:min(len(raw)&^3, 684)])
+		resolved := attachmentMIME(mimeType, name, head[:n])
+		if !strings.EqualFold(resolved, "image/gif") && !bytes.HasPrefix(head[:n], []byte("GIF")) {
+			return aistudio.NewLazyBlob(resolved, raw), nil
+		}
+	}
+	data, err := decodeBase64Bytes(raw)
+	if err != nil {
+		return nil, err
+	}
+	resolved := attachmentMIME(mimeType, name, data)
+	resolved, data = normalizeImagePayload(resolved, data)
+	return aistudio.NewBlob(resolved, data), nil
+}
+
 func decodeBase64Flexible(s string) ([]byte, error) {
 	s = strings.TrimSpace(s)
 	if idx := strings.Index(s, ","); idx != -1 && strings.HasPrefix(s, "data:") {

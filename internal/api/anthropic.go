@@ -593,12 +593,11 @@ func anthropicParts(raw json.RawMessage) ([]aistudio.Part, error) {
 			}
 			switch source.Type {
 			case "base64":
-				data, err := decodeBase64Flexible(source.Data)
+				blob, err := decodeInlineBlob(source.MediaType, block.Title, []byte(source.Data))
 				if err != nil {
 					return nil, fmt.Errorf("%s source data: %w", block.Type, err)
 				}
-				mediaType, data := normalizeImagePayload(attachmentMIME(source.MediaType, block.Title, data), data)
-				parts = append(parts, aistudio.Part{InlineData: aistudio.NewBlob(mediaType, data), DisplayName: block.Title})
+				parts = append(parts, aistudio.Part{InlineData: blob, DisplayName: block.Title})
 			case "url":
 				if media, ok := aistudio.ExternalMediaForURL(source.URL); ok {
 					parts = append(parts, aistudio.Part{ExternalMedia: media, DisplayName: block.Title})

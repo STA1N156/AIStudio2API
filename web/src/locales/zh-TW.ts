@@ -6,6 +6,10 @@ export { default as serverMessages } from '../../../internal/i18n/messages/zh-TW
 // messages 是界面文案与管理接口错误码文案
 export const messages: Record<TranslationKey, string> = {
   'auth.username': '使用者名稱',
+  'settings.outputContinuationStep': '長輸出每輪上限',
+  'settings.camoufoxBrowserMode': '瀏覽器模式',
+  'settings.browserIsolated': '獨立瀏覽器',
+  'settings.browserShared': '共享瀏覽器',
   'auth.password': '密碼',
   'auth.login': '登入',
   'auth.remember': '30 天內保持登入',
@@ -187,6 +191,10 @@ export const messages: Record<TranslationKey, string> = {
   'accounts.syncing': '啟用中 · 同步模型目錄',
   'accounts.refreshFailed': '重新整理失敗',
   'accounts.saved': '帳號已儲存',
+  'accounts.prioritize': '優先使用',
+  'accounts.unprioritize': '取消優先',
+  'accounts.onlyPriority': '只看優先帳號',
+  'accounts.priorityUpdated': '已更新 {count} 個帳號，失敗 {failed} 個',
   'accounts.remoteAdd': '遠端新增',
   'accounts.remoteHttps': '指令需要 HTTPS 位址，請用執行個體的 HTTPS 位址開啟本頁',
   'accounts.remoteSource': '帳號來源',

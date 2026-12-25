@@ -6,6 +6,10 @@ export { default as serverMessages } from '../../../internal/i18n/messages/de.js
 // messages 是界面文案与管理接口错误码文案
 export const messages: Record<TranslationKey, string> = {
   'auth.username': 'Benutzername',
+  'settings.outputContinuationStep': 'Ausgabetoken pro Fortsetzung',
+  'settings.camoufoxBrowserMode': 'Browsermodus',
+  'settings.browserIsolated': 'Getrennt',
+  'settings.browserShared': 'Gemeinsam',
   'auth.password': 'Passwort',
   'auth.login': 'Anmelden',
   'auth.remember': '30 Tage angemeldet bleiben',
@@ -200,6 +204,10 @@ export const messages: Record<TranslationKey, string> = {
   'accounts.syncing': 'Wird aktiviert · Modelle synchronisieren',
   'accounts.refreshFailed': 'Fehlgeschlagen',
   'accounts.saved': 'Konto gespeichert',
+  'accounts.prioritize': 'Bevorzugt verwenden',
+  'accounts.unprioritize': 'Priorität entfernen',
+  'accounts.onlyPriority': 'Nur bevorzugte Konten',
+  'accounts.priorityUpdated': '{count} Konten aktualisiert, {failed} fehlgeschlagen',
   'accounts.remoteAdd': 'Remote hinzufügen',
   'accounts.remoteHttps':
     'Der Befehl braucht eine HTTPS-Adresse. Öffnen Sie diese Seite über die HTTPS-Adresse der Instanz',

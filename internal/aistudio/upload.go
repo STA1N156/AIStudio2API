@@ -1091,7 +1091,7 @@ func (s *PooledService) UploadInlineMediaToLease(
 			if part.InlineData == nil || keepImages && InteractionInlineMIME(part.InlineData.MIME) {
 				continue
 			}
-			if part.InlineData.MIME == "" || len(part.InlineData.Data) == 0 {
+			if part.InlineData.MIME == "" || part.InlineData.Empty() {
 				return nil, nil, errors.Join(fmt.Errorf("%w: inline data 缺少 MIME 或数据", ErrInvalidArgument), temporary.Cleanup())
 			}
 			mediaIndex++
@@ -1159,6 +1159,10 @@ func (s *PooledService) UploadInlineMediaToLease(
 			token, err = s.client.GenerateAccessToken(targetCtx, targetID)
 		}
 		lookup.Wait()
+		if driveAuthorizationMissing(folderErr) {
+			temporary.release = s.useInlineMedia(used)
+			return rewritten, temporary, nil
+		}
 		if err != nil {
 			temporary.release = s.useInlineMedia(used)
 			if driveAuthorizationMissing(err) {
@@ -1184,8 +1188,8 @@ func (s *PooledService) UploadInlineMediaToLease(
 					AccountID: targetID,
 					Name:      job.name,
 					MIME:      job.blob.MIME,
-					Size:      int64(len(job.blob.Data)),
-					Reader:    bytes.NewReader(job.blob.Data),
+					Size:      int64(job.blob.Size()),
+					Reader:    job.blob.NewReader(),
 					Folder:    folder,
 				})
 				resultChannel <- uploadResult{index: index, file: file, err: err}
@@ -1207,7 +1211,7 @@ func (s *PooledService) UploadInlineMediaToLease(
 				continue
 			}
 			job := pending[index]
-			if bindErr := target.bindInlineMedia(targetCtx, result.file, job.key, int64(len(job.blob.Data))); bindErr != nil {
+			if bindErr := target.bindInlineMedia(targetCtx, result.file, job.key, int64(job.blob.Size())); bindErr != nil {
 				temporary.copies = append(temporary.copies, temporaryDriveCopy{id: result.file.ID, token: token})
 				failures.Add("", bindErr)
 				continue

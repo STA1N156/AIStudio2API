@@ -219,10 +219,10 @@ func encodeBuildPart(part Part) (map[string]any, error) {
 			wire["thought"] = true
 		}
 	case part.InlineData != nil:
-		if part.InlineData.MIME == "" || len(part.InlineData.Data) == 0 {
+		if part.InlineData.MIME == "" || part.InlineData.Empty() {
 			return nil, fmt.Errorf("inline data 缺少 MIME 或数据")
 		}
-		inline := map[string]any{"mimeType": part.InlineData.MIME, "data": base64.StdEncoding.EncodeToString(part.InlineData.Data)}
+		inline := map[string]any{"mimeType": part.InlineData.MIME, "data": Base64JSON(part.InlineData)}
 		if part.DisplayName != "" {
 			inline["displayName"] = part.DisplayName
 		}

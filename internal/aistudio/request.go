@@ -3,7 +3,6 @@ package aistudio
 import (
 	"cmp"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -24,6 +23,8 @@ func (e *UnverifiedProtocolError) Error() string {
 
 // EncodeCountTokensRequest 编码 CountTokens 请求
 func EncodeCountTokensRequest(request TokenCountRequest) ([]byte, error) {
+	mapped := (GenerateRequest{System: request.System, Contents: request.Contents, Tools: request.Tools}).withWireFunctionNames()
+	request.System, request.Contents, request.Tools = mapped.System, mapped.Contents, mapped.Tools
 	request.System = systemWithTail(request.System, request.SystemTail)
 	tools, explicitTools, err := encodeRequestedTools(request.Tools)
 	if err != nil {
@@ -358,10 +359,10 @@ func encodePart(part Part) ([]any, error) {
 		return setPartThoughtSignature(wire, part.ThoughtSignature), nil
 	}
 	if part.InlineData != nil {
-		if part.InlineData.MIME == "" || len(part.InlineData.Data) == 0 {
+		if part.InlineData.MIME == "" || part.InlineData.Empty() {
 			return nil, fmt.Errorf("inline data 缺少 MIME 或数据")
 		}
-		wire := []any{nil, nil, []any{part.InlineData.MIME, base64.StdEncoding.EncodeToString(part.InlineData.Data)}}
+		wire := []any{nil, nil, []any{part.InlineData.MIME, Base64JSON(part.InlineData)}}
 		return encodeVideoPart(wire, part)
 	}
 	if part.ExternalMedia != nil {

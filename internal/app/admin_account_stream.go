@@ -10,7 +10,8 @@ import (
 func summarizeAccount(account api.AdminAccount, modelCount int) api.AdminAccountSummary {
 	row := api.AdminAccountSummary{
 		ID: account.ID, Label: account.Label, Enabled: account.Enabled, State: account.State,
-		Proxy: account.Proxy, Egress: account.Egress, Locale: account.Locale, Timezone: account.Timezone,
+		Priority: account.Priority,
+		Proxy:    account.Proxy, Egress: account.Egress, Locale: account.Locale, Timezone: account.Timezone,
 		ModelCount: modelCount, BenefitTier: account.BenefitTier, Message: account.Message,
 		Transition: account.Transition,
 	}

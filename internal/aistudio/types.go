@@ -2,6 +2,7 @@ package aistudio
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"time"
 )
@@ -22,6 +23,7 @@ const (
 type Blob struct {
 	MIME string `json:"mime"`
 	Data []byte `json:"data"`
+	lazy *blobLazy
 }
 
 // ExternalMedia 表示可由 AI Studio 直接读取的外部媒体
@@ -32,9 +34,11 @@ type ExternalMedia struct {
 
 // FileRef 表示已上传文件引用
 type FileRef struct {
-	ID   string `json:"id"`
-	Name string `json:"name,omitempty"`
-	MIME string `json:"mime,omitempty"`
+	ID           string `json:"id"`
+	Name         string `json:"name,omitempty"`
+	MIME         string `json:"mime,omitempty"`
+	inlineSHA256 [sha256.Size]byte
+	inlineMIME   string
 }
 
 // UploadRef 表示经 AI Studio /_/upload 上传的附件引用
@@ -350,7 +354,8 @@ type TranscriptionConfig struct {
 	// LanguageHints 是音频中可能出现的语言代码
 	LanguageHints []string `json:"language_hints,omitempty"`
 	// LanguageAuto 要求模型自动检测语言
-	LanguageAuto bool `json:"language_auto,omitempty"`
+	LanguageAuto bool   `json:"language_auto,omitempty"`
+	SourceText   string `json:"source_text,omitempty"`
 }
 
 // GenerationConfig 表示已验证的生成参数
@@ -422,14 +427,19 @@ type GenerateRequest struct {
 	ID    string `json:"id"`
 	Model string `json:"model"`
 	// System 是系统指令的各段文本
-	System    []string         `json:"system,omitempty"`
-	SystemTail string          `json:"-"`
-	Contents  []Content        `json:"contents"`
-	Config    GenerationConfig `json:"config,omitempty"`
-	Tools     Tools            `json:"tools,omitempty"`
+	System              []string `json:"system,omitempty"`
+	SystemTail          string   `json:"-"`
+	requiredTools       []string
+	requiredToolsLine   string
+	requiredToolsIndex  int
+	requiredToolsOffset int
+	requiredFunctions   int
+	Contents            []Content        `json:"contents"`
+	Config              GenerationConfig `json:"config,omitempty"`
+	Tools               Tools            `json:"tools,omitempty"`
 	// InternalReplyTool 仅由内置回复适配器设置，允许正常结束的正文作为回复工具的兜底。
-	InternalReplyTool bool `json:"-"`
-	AccountID string           `json:"account_id,omitempty"`
+	InternalReplyTool bool   `json:"-"`
+	AccountID         string `json:"account_id,omitempty"`
 	// SafetySettings 覆盖对应类别的拦截阈值，未列出的类别保持关闭
 	SafetySettings []SafetySetting `json:"safety_settings,omitempty"`
 	// ServiceTier 是 Gemini API 服务等级 flex、standard 或 priority
@@ -454,6 +464,7 @@ type GenerateRequest struct {
 	KeepAbnormalFinish bool `json:"-"`
 	// continuationRound 为自动续写的轮次，首轮为 0
 	continuationRound int
+	continuationStep  int64
 	// continuationToken 为上一轮响应给出的续写 token
 	continuationToken string
 	// continuationProof 为首轮请求写入的 WAA proof，各续写轮沿用
@@ -468,11 +479,11 @@ type GenerateRequest struct {
 
 // TokenCountRequest 表示计数请求
 type TokenCountRequest struct {
-	Model    string    `json:"model"`
-	System   []string  `json:"system,omitempty"`
-	SystemTail string  `json:"-"`
-	Contents []Content `json:"contents"`
-	Tools    Tools     `json:"tools,omitempty"`
+	Model      string    `json:"model"`
+	System     []string  `json:"system,omitempty"`
+	SystemTail string    `json:"-"`
+	Contents   []Content `json:"contents"`
+	Tools      Tools     `json:"tools,omitempty"`
 	// MediaResolution 为请求级输入媒体分辨率，取 Gemini API 枚举名
 	MediaResolution string `json:"media_resolution,omitempty"`
 }
@@ -529,6 +540,8 @@ type Model struct {
 	CapabilityOptions map[string][]string `json:"capability_options,omitempty"`
 	// VoiceDetails 是 TTS 与 Live 模型的音色介绍，顺序与官网音色列表一致
 	VoiceDetails []VoiceDetail `json:"voice_details,omitempty"`
+	DefaultVoice string        `json:"default_voice,omitempty"`
+	Unavailable  string        `json:"unavailable,omitempty"`
 	// Languages 是实时翻译与转录模型可选的语言，顺序与官网语言列表一致
 	Languages   []Language `json:"languages,omitempty"`
 	AccessModes []int64    `json:"access_modes,omitempty"`
