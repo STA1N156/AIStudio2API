@@ -230,7 +230,7 @@ func (t *MakerSuiteHTTPTransport) UploadAssistantFile(ctx context.Context, accou
 		}
 		defer response.Body.Close()
 		if setCookies := response.Header.Values("Set-Cookie"); len(setCookies) > 0 {
-			if err := lease.MergeSetCookieHeaders(setCookies, address, t.now()); err != nil {
+			if err := lease.MergeSetCookieHeaders(ctx, setCookies, address, t.now()); err != nil {
 				return nil, nil, fmt.Errorf("合并写代码助手附件上传响应 Cookie: %w", err)
 			}
 		}
@@ -318,7 +318,7 @@ func (t *MakerSuiteHTTPTransport) Do(ctx context.Context, rpc RPCRequest) (*RPCR
 		return nil, releaseOnError(fmt.Errorf("执行 MakerSuite %s 请求: %w", rpc.Method, err))
 	}
 	if setCookies := response.Header.Values("Set-Cookie"); len(setCookies) > 0 {
-		if err := lease.MergeSetCookieHeaders(setCookies, rpc.URL, t.now()); err != nil {
+		if err := lease.MergeSetCookieHeaders(ctx, setCookies, rpc.URL, t.now()); err != nil {
 			_ = response.Body.Close()
 			return nil, releaseOnError(fmt.Errorf("合并 MakerSuite %s 响应 Cookie: %w", rpc.Method, err))
 		}

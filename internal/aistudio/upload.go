@@ -1136,7 +1136,7 @@ func (s *PooledService) UploadInlineMediaToLease(
 	rerun := false
 	if uploader != nil && len(staged) > 0 {
 		runs, _ := s.client.protected.(PageRunsProtectedTransport)
-		rerun = runs != nil && runs.RanBefore(targetID, contents)
+		rerun = runs != nil && runs.RanBefore(targetCtx, targetID, contents)
 		token = uploader.beforeUpload(targetCtx, rerun)
 	}
 	if uploader != nil && (len(pending) > 0 || len(expired) > 0) && uploader.driveDenied(targetCtx) {

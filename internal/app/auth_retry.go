@@ -343,8 +343,8 @@ func (transport *authRetryProtectedTransport) OpenBidiProtected(
 }
 
 // RanBefore 判断账户页面此前运行过 contents 这同一段对话
-func (transport *authRetryProtectedTransport) RanBefore(accountID string, contents []aistudio.Content) bool {
-	return transport.transport.(aistudio.PageRunsProtectedTransport).RanBefore(accountID, contents)
+func (transport *authRetryProtectedTransport) RanBefore(ctx context.Context, accountID string, contents []aistudio.Content) bool {
+	return transport.transport.(aistudio.PageRunsProtectedTransport).RanBefore(ctx, accountID, contents)
 }
 
 // DoProtectedTitle 在认证失败后续签同一账户并重放 GenerateTitle 请求
@@ -511,10 +511,12 @@ func (refresher *authRuntimeRefresher) ensureBound(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("刷新账户 %s DBSC 会话: %w", account.ID, err)
 	}
-	if err := lease.MergeSetCookieHeaders(headers, extension.Bound.RefreshURL, time.Now()); err != nil {
+	if err := lease.MergeSetCookieHeadersWithBrowser(headers, extension.Bound.RefreshURL, time.Now(), func() error {
+		return refresher.mergeWorker(ctx, account.ID, headers, extension.Bound.RefreshURL)
+	}); err != nil {
 		return fmt.Errorf("保存账户 %s DBSC 会话 Cookie: %w", account.ID, err)
 	}
-	return refresher.mergeWorker(ctx, account.ID, headers, extension.Bound.RefreshURL)
+	return nil
 }
 
 // Available 返回当前租约账户能否续签：保存了 Chrome OAuth 续签材料，或本机 Chrome 登录着同一邮箱

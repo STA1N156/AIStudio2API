@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -307,15 +308,22 @@ func (s *StorageState) MergeSetCookieHeaders(headers []string, sourceURL string,
 			cookiePath = defaultCookiePath(source.EscapedPath())
 		}
 		index := -1
-		for existingIndex, existing := range s.Cookies {
-			if existing.Name == incoming.Name && strings.EqualFold(existing.Domain, domain) && existing.Path == cookiePath && existing.PartitionKey == "" {
-				index = existingIndex
-				break
+		for i := 0; i < len(s.Cookies); i++ {
+			existing := s.Cookies[i]
+			if existing.Name != incoming.Name || existing.Path != cookiePath || existing.PartitionKey != "" ||
+				!strings.EqualFold(strings.TrimPrefix(existing.Domain, "."), strings.TrimPrefix(domain, ".")) {
+				continue
 			}
+			if index < 0 {
+				index = i
+				continue
+			}
+			s.Cookies = slices.Delete(s.Cookies, i, i+1)
+			i--
 		}
 		if incoming.MaxAge < 0 || !incoming.Expires.IsZero() && !incoming.Expires.After(now) {
 			if index >= 0 {
-				s.Cookies = append(s.Cookies[:index], s.Cookies[index+1:]...)
+				s.Cookies = slices.Delete(s.Cookies, index, index+1)
 			}
 			continue
 		}

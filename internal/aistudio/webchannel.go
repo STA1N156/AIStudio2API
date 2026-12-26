@@ -1328,7 +1328,7 @@ func (s *BidiSession) mergeCookies(response *http.Response, requestURL string) e
 	if len(setCookies) == 0 {
 		return nil
 	}
-	if err := s.lease.MergeSetCookieHeaders(setCookies, requestURL, time.Now()); err != nil {
+	if err := s.lease.MergeSetCookieHeaders(s.ctx, setCookies, requestURL, time.Now()); err != nil {
 		return fmt.Errorf("合并 bidi WebChannel Cookie: %w", err)
 	}
 	state, err := s.lease.ReloadStorageState()

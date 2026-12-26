@@ -20,6 +20,7 @@ type ProtectedRequest struct {
 	Proof      string
 	// Digest 是直接作为 proof 摘要的 binding，为空时取 Prompt 的 SHA-256
 	Digest string
+	page   workerRuntime
 }
 
 // proofDigest 返回请求 proof 绑定的摘要
@@ -40,6 +41,14 @@ type followUp struct {
 // followUpKey 是上下文中伴随请求的键
 type followUpKey struct{}
 
+type requestSessionKey struct{}
+
+// requestSession is the cookie snapshot used to authorize a protected request.
+type requestSession struct {
+	state StorageState
+	at    time.Time
+}
+
 // withFollowUp 返回携带伴随请求的上下文，SpiderMonkey runtime 发出受保护请求时同时安排它
 func withFollowUp(ctx context.Context, item followUp) context.Context {
 	return context.WithValue(ctx, followUpKey{}, item)
@@ -57,6 +66,7 @@ type PreparedProtectedRequest struct {
 	Headers    http.Header
 	Proof      string
 	PagePrompt string
+	page       workerRuntime
 }
 
 func (request PreparedProtectedRequest) Payload() []byte {

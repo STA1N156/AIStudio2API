@@ -1909,11 +1909,8 @@ func (l *AccountLease) ReloadStorageState() (StorageState, error) {
 	return state, nil
 }
 
-// ReplaceCookies 以固定指纹浏览器当前 Cookie 替换账户最新持久状态，只有轮换 Cookie 变化且磁盘状态在 rotatingCookieWriteInterval 内写过时不写盘
-func (l *AccountLease) ReplaceCookies(cookies []StateCookie) error {
-	if len(cookies) == 0 {
-		return nil
-	}
+// persistBrowserCookies reads the live state in save order, never saving a snapshot from a prior login.
+func (l *AccountLease) persistBrowserCookies(ctx context.Context, generation uint64, read func(context.Context) (StorageState, error)) error {
 	l.operation.Lock()
 	defer l.operation.Unlock()
 	if l.released {
@@ -1921,6 +1918,17 @@ func (l *AccountLease) ReplaceCookies(cookies []StateCookie) error {
 	}
 	l.account.storageMu.Lock()
 	defer l.account.storageMu.Unlock()
+	if generation != l.AuthGeneration() {
+		return nil
+	}
+	browserState, err := read(ctx)
+	if err != nil {
+		return fmt.Errorf("导出浏览器 Cookie: %w", err)
+	}
+	cookies := browserState.Cookies
+	if len(cookies) == 0 {
+		return nil
+	}
 	state, err := LoadStorageState(l.account.StoragePath)
 	if err != nil {
 		return err
@@ -1997,8 +2005,18 @@ func (l *AccountLease) ReplaceResource(previousResourceID string, resourceID str
 	return l.pool.replaceResource(previousResourceID, resourceID, l.account.ID, kind)
 }
 
-// MergeSetCookieHeaders 将响应 Cookie 合并到账户最新持久状态
-func (l *AccountLease) MergeSetCookieHeaders(headers []string, requestURL string, now time.Time) error {
+// MergeSetCookieHeaders updates a direct response in both the live page and the saved account.
+func (l *AccountLease) MergeSetCookieHeaders(ctx context.Context, headers []string, requestURL string, now time.Time) error {
+	return l.MergeSetCookieHeadersWithBrowser(headers, requestURL, now, func() error {
+		if worker := pageWorker(l.account.ID); worker != nil {
+			return worker.MergeSetCookieHeaders(ctx, headers, requestURL)
+		}
+		return nil
+	})
+}
+
+// MergeSetCookieHeadersWithBrowser keeps browser renewal and disk persistence in the same save order.
+func (l *AccountLease) MergeSetCookieHeadersWithBrowser(headers []string, requestURL string, now time.Time, syncBrowser func() error) error {
 	l.operation.Lock()
 	defer l.operation.Unlock()
 	if l.released {
@@ -2012,6 +2030,11 @@ func (l *AccountLease) MergeSetCookieHeaders(headers []string, requestURL string
 	}
 	if err := state.MergeSetCookieHeaders(headers, requestURL, now); err != nil {
 		return err
+	}
+	if syncBrowser != nil {
+		if err := syncBrowser(); err != nil {
+			return err
+		}
 	}
 	if err := WriteStorageState(l.account.StoragePath, state); err != nil {
 		return err

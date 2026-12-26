@@ -39,6 +39,8 @@ type NativeWorker struct {
 // ErrProtectedTransport 表示 SpiderMonkey 后端受保护请求在出口连接上失败，VM 与页面状态不受影响
 var ErrProtectedTransport = errors.New("受保护请求网络错误")
 
+var errPreparedPageChanged = errors.New("请求发送前页面已更换")
+
 var _ ProtectedPreparer = (*NativeWorker)(nil)
 var _ ProtocolHeaderProvider = (*NativeWorker)(nil)
 
@@ -111,9 +113,8 @@ type functionContinuer interface {
 	ContinuesFunctionCall([]byte) bool
 }
 
-// generator 返回在页面界面运行该请求的 runtime：Camoufox 后端、未带 proof 的 GenerateContent，最后一个轮次是带文本的 user 轮次，或是回应页面最后一轮函数调用的函数结果
-func (worker *NativeWorker) generator(request ProtectedRequest) (pageGenerator, bool) {
-	runtime := worker.current()
+// pageGeneratorFor 返回在所选 Camoufox 页面内运行的普通生成或函数结果请求。
+func pageGeneratorFor(runtime workerRuntime, request ProtectedRequest) (pageGenerator, bool) {
 	generator, ok := runtime.(pageGenerator)
 	if !ok || request.Proof != "" || !strings.HasSuffix(request.URL, "/GenerateContent") {
 		return nil, false
@@ -150,12 +151,18 @@ func submitRounds(body []byte) int {
 
 // Prepare 生成 fresh proof 并写入请求指定的 WAA field，请求带 Proof 时写入该 proof；在页面界面运行的 GenerateContent 由页面应用取 proof，只返回公共协议头
 func (worker *NativeWorker) Prepare(ctx context.Context, request ProtectedRequest) (PreparedProtectedRequest, error) {
-	if _, ok := worker.generator(request); ok {
-		headers, err := worker.current().ProtocolHeaders(ctx)
+	startedAt := time.Now()
+	pageRuntime, operationMu, err := worker.usePage(ctx)
+	if err != nil {
+		return PreparedProtectedRequest{}, err
+	}
+	prooftime.Observe(ctx, prooftime.Lock, time.Since(startedAt))
+	if _, ok := pageGeneratorFor(pageRuntime, request); ok {
+		headers, err := pageRuntime.ProtocolHeaders(ctx)
 		if err != nil {
 			return PreparedProtectedRequest{}, err
 		}
-		return PreparedProtectedRequest{Body: request.Body, Headers: headers, PagePrompt: request.PagePrompt}, nil
+		return PreparedProtectedRequest{Body: request.Body, Headers: headers, PagePrompt: request.PagePrompt, page: pageRuntime}, nil
 	}
 	start, end, err := proofSpan(request)
 	if err != nil {
@@ -174,9 +181,9 @@ func (worker *NativeWorker) Prepare(ctx context.Context, request ProtectedReques
 		if generate && request.PagePrompt == "" && !rerun {
 			result, submit = wireFunctionResult(request.Body)
 		}
-		proof, page, headers, err = worker.proofAndHeaders(gesture, proofDigest(request), request.PagePrompt, request.Body, generate && (request.PagePrompt != "" || rerun), result, submit)
+		proof, page, headers, err = worker.proofAndHeaders(gesture, pageRuntime, operationMu, proofDigest(request), request.PagePrompt, request.Body, generate && (request.PagePrompt != "" || rerun), result, submit)
 	} else {
-		headers, err = worker.current().ProtocolHeaders(ctx)
+		headers, err = pageRuntime.ProtocolHeaders(ctx)
 	}
 	if err != nil {
 		return PreparedProtectedRequest{}, err
@@ -184,7 +191,7 @@ func (worker *NativeWorker) Prepare(ctx context.Context, request ProtectedReques
 	encoded, _ := json.Marshal(proof)
 	body := make([]byte, 0, len(request.Body)-(end-start)+len(encoded))
 	body = append(append(append(body, request.Body[:start]...), encoded...), request.Body[end:]...)
-	return PreparedProtectedRequest{Body: body, Headers: headers, Proof: proof, PagePrompt: page}, nil
+	return PreparedProtectedRequest{Body: body, Headers: headers, Proof: proof, PagePrompt: page, page: pageRuntime}, nil
 }
 
 func proofSpan(request ProtectedRequest) (int, int, error) {
@@ -200,17 +207,14 @@ type pageRunner interface {
 }
 
 // proofAndHeaders 把 page 写入页面提示词后为 digest 生成 fresh proof，run 时写入后点击 Run，submit 时在函数调用块中粘贴函数结果 result 后点击提交，再取公共协议头；返回 proof、页面输入框中的提示词（run 时为页面实际粘贴的文本）与协议头
-func (worker *NativeWorker) proofAndHeaders(ctx context.Context, digest, page string, body []byte, run bool, result string, submit bool) (string, string, http.Header, error) {
+func (worker *NativeWorker) proofAndHeaders(ctx context.Context, runtime workerRuntime, operationMu *sync.Mutex, digest, page string, body []byte, run bool, result string, submit bool) (string, string, http.Header, error) {
 	lockStarted := time.Now()
-	runtime, operationMu, err := worker.usePage(ctx)
-	if err != nil {
-		return "", "", nil, err
-	}
 	operationMu.Lock()
 	defer operationMu.Unlock()
 	prooftime.Observe(ctx, prooftime.Lock, time.Since(lockStarted))
 	worker.setPhase(WorkerBusy)
 	var proof string
+	var err error
 	submitter, submits := runtime.(resultSubmitter)
 	if runner, ok := runtime.(pageRunner); ok && run {
 		proof, page, err = runner.RunProof(ctx, digest, page, body)
@@ -309,7 +313,14 @@ const pageSubmitCountDelay = 250 * time.Millisecond
 
 // SendProtected 经账户 WAA runtime 流式发送已准备的请求，响应带实际写入的 proof：Camoufox 后端未带 proof 的 GenerateContent 在页面界面运行，请求头、proof 与随后的 CountTokens 都由页面应用产生；其余 GenerateContent 带官网点击运行时的 Priority: u=0，发出 pageCountTokensDelay 后由 runtime 以相同请求头统计页面提示词的 token
 func (worker *NativeWorker) SendProtected(ctx context.Context, request ProtectedRequest) (*RPCResponse, error) {
-	if generator, ok := worker.generator(request); ok {
+	runtime, _, err := worker.usePage(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if request.page != nil && request.page != runtime {
+		return nil, errPreparedPageChanged
+	}
+	if generator, ok := pageGeneratorFor(runtime, request); ok {
 		return worker.generate(ctx, generator, request)
 	}
 	if body, delay, ok := countTokensBody(request); ok {
@@ -319,10 +330,6 @@ func (worker *NativeWorker) SendProtected(ctx context.Context, request Protected
 	if strings.HasSuffix(request.URL, "/GenerateContent") {
 		headers = headers.Clone()
 		headers.Set("Priority", "u=0")
-	}
-	runtime, _, err := worker.usePage(ctx)
-	if err != nil {
-		return nil, err
 	}
 	response, err := runtime.SendProtected(ctx, request.URL, headers, request.Body)
 	if err != nil {
@@ -412,7 +419,8 @@ func (worker *NativeWorker) SendPageRPC(ctx context.Context, signer *Signer, rpc
 	if err != nil {
 		return nil, fmt.Errorf("读取浏览器 Cookie: %w", err)
 	}
-	authorization, err := signer.Authorization(state)
+	session := &requestSession{state: state, at: time.Now().Truncate(time.Second)}
+	authorization, err := signer.AuthorizationAt(session.state, session.at)
 	if err != nil {
 		return nil, err
 	}
@@ -431,7 +439,7 @@ func (worker *NativeWorker) SendPageRPC(ctx context.Context, signer *Signer, rpc
 		}
 	}
 	headers.Set("Authorization", authorization)
-	response, err := runtime.SendProtected(ctx, rpc.URL, headers, rpc.Body)
+	response, err := runtime.SendProtected(context.WithValue(ctx, requestSessionKey{}, session), rpc.URL, headers, rpc.Body)
 	if err != nil {
 		return nil, err
 	}

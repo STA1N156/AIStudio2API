@@ -92,6 +92,7 @@ type goWAARuntime struct {
 	rhythm rhythm.Rhythm
 	// settings 是页面运行设置中上次写入的系统指令与函数声明，以及 Grounding with Google Search 与 Function calling 开关的状态
 	settings pageSettings
+	runs     pageRunState
 	// previous 是重新载入前的页面，新页面的文档响应到达时它像官网页面卸载一样发出并停止上报
 	previous *goWAARuntime
 	// running 是最近一次点击 Run 或 Rerun 取 proof 的 VM，随后的 GenerateContent 响应开始与结束时在其中派发指针下元素被替换的事件
@@ -696,6 +697,10 @@ func (runtime *goWAARuntime) mergeResponseCookies(response *http.Response, reque
 
 // do 以 Firefox 请求头形状发送请求并写回响应 Cookie，context 标为匿名类别的请求不带 Cookie 也不写回
 func (runtime *goWAARuntime) do(ctx context.Context, method string, target string, body []byte, headers http.Header) (*http.Response, error) {
+	return runtime.doWithSession(ctx, method, target, body, headers, nil)
+}
+
+func (runtime *goWAARuntime) doWithSession(ctx context.Context, method string, target string, body []byte, headers http.Header, session *requestSession) (*http.Response, error) {
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
@@ -715,8 +720,13 @@ func (runtime *goWAARuntime) do(ctx context.Context, method string, target strin
 		request.Header.Set("Accept-Encoding", "gzip, deflate, br, zstd")
 	}
 	anonymous := requestClassOf(ctx).anonymous
-	if cookieHeader, err := runtime.cookies().CookieHeader(target, time.Now()); err == nil && cookieHeader != "" && !anonymous {
-		request.Header.Set("Cookie", cookieHeader)
+	if !anonymous {
+		if session == nil {
+			session = &requestSession{state: runtime.cookies(), at: time.Now()}
+		}
+		if cookieHeader, err := session.state.CookieHeader(target, session.at); err == nil && cookieHeader != "" {
+			request.Header.Set("Cookie", cookieHeader)
+		}
 	}
 	response, err := sendHTTP(runtime.client, request)
 	if err != nil {
@@ -1288,13 +1298,17 @@ func (runtime *goWAARuntime) Proof(ctx context.Context, digest string, prompt st
 
 // SubmitProof 像官网用户一样在 rounds 轮对话最后一轮的函数调用块中点击函数响应输入框、粘贴 result 并点击提交后为 SHA-256 digest 生成 fresh WAA proof
 func (runtime *goWAARuntime) SubmitProof(ctx context.Context, digest string, result string, rounds int) (string, error) {
+	runtime.runs.start(nil, "")
 	return runtime.proof(ctx, digest, result, proofSubmit, rounds, nil)
 }
 
-// RunProof 为 SHA-256 digest 生成 GenerateContent 的 fresh WAA proof，返回 proof 与粘贴进页面的提示词：ctx 带 pageRerunKey 且本页面点过 Run 时点击最后一轮的 Rerun；其余粘贴 prompt（为空时取 body 最后一个 user 轮次的文本）后点击 Run；此前因空闲不够没有做的插入附件操作步数计入这次取 proof 的跳过步数
+// RunProof 只在本页面上一条完整成功请求与 body 一致时重跑，其余重新写入提示词并应用运行设置。
 func (runtime *goWAARuntime) RunProof(ctx context.Context, digest string, prompt string, body []byte) (string, string, error) {
 	prooftime.Skip(ctx, int(runtime.skippedInserts.Swap(0)))
-	if _, rerun := ctx.Value(pageRerunKey{}).(int); rerun && !runtime.pointer.Clicked().IsZero() {
+	run, _ := ctx.Value(pageRunContextKey{}).(pageRunContext)
+	_, rerun := runtime.runs.start(body, run.tip)
+	if rerun && !runtime.pointer.Clicked().IsZero() {
+		ctx = context.WithValue(ctx, pageRerunKey{}, run.rounds)
 		proof, err := runtime.proof(ctx, digest, "", proofSync, 0, nil)
 		return proof, "", err
 	}
@@ -1410,6 +1424,7 @@ func (runtime *goWAARuntime) ProtocolHeaders(ctx context.Context) (http.Header, 
 
 // SendProtected 以官网页面 XHR 的 Firefox 请求形状流式发送受保护请求；点击 Run 或 Rerun 后的 GenerateContent 在响应头到达与正文关闭时各派发一次指针下元素被替换的事件，并在界面元素日志中记录回答占位、回答结束与随后曝光的按钮
 func (runtime *goWAARuntime) SendProtected(ctx context.Context, rawURL string, headers http.Header, body []byte) (*camoufoxnative.ProtectedResponse, error) {
+	session, _ := ctx.Value(requestSessionKey{}).(*requestSession)
 	request := headers.Clone()
 	request.Set("Accept", "*/*")
 	request.Set("Referer", aiStudioOrigin+"/")
@@ -1421,7 +1436,9 @@ func (runtime *goWAARuntime) SendProtected(ctx context.Context, rawURL string, h
 	followUp, counting := followUpFrom(ctx)
 	var running *waa.Runtime
 	var turn *pageTurn
+	var runID uint64
 	if strings.HasSuffix(rawURL, "/GenerateContent") {
+		runID = runtime.runs.current()
 		runtime.vmMu.Lock()
 		running, runtime.running = runtime.running, nil
 		runtime.vmMu.Unlock()
@@ -1436,22 +1453,26 @@ func (runtime *goWAARuntime) SendProtected(ctx context.Context, rawURL string, h
 		companion := request.Clone()
 		companion.Del("Priority")
 		time.AfterFunc(followUp.Delay, func() {
-			counted := runtime.drain(runtime.do(context.WithoutCancel(ctx), http.MethodPost, followUp.URL, followUp.Body, companion))
+			counted := runtime.drain(runtime.doWithSession(context.WithoutCancel(ctx), http.MethodPost, followUp.URL, followUp.Body, companion, session))
 			if turn != nil {
 				count, _ := ParseTokenCount(bytes.NewReader(counted))
 				turn.count(time.Now(), int(count.InputTokens))
 			}
 		})
 	}
-	response, err := runtime.do(ctx, http.MethodPost, rawURL, body, request)
+	response, err := runtime.doWithSession(ctx, http.MethodPost, rawURL, body, request, session)
 	if err != nil {
+		runtime.runs.finish(runID, false)
 		return nil, err
 	}
 	if running == nil {
+		if runID != 0 {
+			runtime.runs.finish(runID, false)
+		}
 		return &camoufoxnative.ProtectedResponse{StatusCode: response.StatusCode, Header: response.Header, Body: response.Body}, nil
 	}
 	go running.Replaced(context.Background())
-	return &camoufoxnative.ProtectedResponse{StatusCode: response.StatusCode, Header: response.Header, Body: &runningBody{ReadCloser: response.Body, vm: running, turn: turn, runtime: runtime}}, nil
+	return &camoufoxnative.ProtectedResponse{StatusCode: response.StatusCode, Header: response.Header, Body: &runningBody{ReadCloser: response.Body, vm: running, turn: turn, runtime: runtime, runID: runID, accepted: response.StatusCode == http.StatusOK}}, nil
 }
 
 // runningBody 是点击 Run、Rerun 或提交函数结果后 GenerateContent 的响应正文，读到第一个思考 Part 时记录思考面板、第一个函数调用 Part 时记录函数调用块，关闭时在 VM 中派发指针下元素被替换的事件，并以响应末尾的 usage 记录回答结束，再按正文是否读到结尾处理页面问卷
@@ -1468,8 +1489,10 @@ type runningBody struct {
 	// reads 是读到数据的次数，textFrom 是 tail 中查找回答正文 Part 的起点
 	reads, textFrom int
 	// runtime 是发出这次 GenerateContent 的页面，ended 表示正文已读到结尾
-	runtime *goWAARuntime
-	ended   bool
+	runtime  *goWAARuntime
+	ended    bool
+	runID    uint64
+	accepted bool
 }
 
 // runningTailSize 是响应正文保留的末尾字节数，覆盖最后一帧 usage 之后的字段
@@ -1549,6 +1572,8 @@ func answerTextPart(data []byte, from int) (bool, int) {
 func (body *runningBody) Close() error {
 	body.once.Do(func() {
 		go body.vm.Replaced(context.Background())
+		completed := body.accepted && body.ended && frameUsagePattern.Match(body.tail)
+		body.runtime.runs.finish(body.runID, completed)
 		if body.turn != nil {
 			if matches := frameUsagePattern.FindAllSubmatch(body.tail, -1); matches != nil {
 				usage := matches[len(matches)-1]
@@ -1557,8 +1582,10 @@ func (body *runningBody) Close() error {
 				total, _ := strconv.Atoi(string(usage[3]))
 				body.turn.usage(input, output, total)
 			}
-			body.turn.done(time.Now())
-			body.runtime.surveyEnded(body.ended && frameUsagePattern.Match(body.tail))
+			if completed {
+				body.turn.done(time.Now())
+			}
+			body.runtime.surveyEnded(completed)
 		}
 	})
 	return body.ReadCloser.Close()

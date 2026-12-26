@@ -72,7 +72,6 @@ type WorkerProtectedTransport struct {
 	transport    *MakerSuiteHTTPTransport
 	workers      ProtectedPreparerProvider
 	setupTimeout time.Duration
-	runs         *pageRuns
 }
 
 var _ Service = (*PooledService)(nil)
@@ -99,11 +98,11 @@ func NewPoolRequestContextProvider(pool *AccountPool) *PoolRequestContextProvide
 // NewWorkerProtectedTransport 创建基于 lazy WAA preparer 的受保护传输
 func NewWorkerProtectedTransport(options WorkerProtectedTransportOptions) *WorkerProtectedTransport {
 	return &WorkerProtectedTransport{
-		transport: options.Transport, workers: options.Workers, setupTimeout: options.SetupTimeout, runs: newPageRuns(),
+		transport: options.Transport, workers: options.Workers, setupTimeout: options.SetupTimeout,
 	}
 }
 
-// DoProtected 写入 fresh proof 后经账户的 WAA 运行时发送 GenerateContent、Build 代理或写代码助手请求，binding 与写入页面输入框的提示词取自关联函数结果后的 contents，页面提示词为最后一个轮次的文本；账户页面再次运行同一对话的 GenerateContent 按官网 Rerun 不写入提示词
+// DoProtected 写入 fresh proof 后发送请求；GenerateContent 的重跑判断留给本次租约实际使用的页面。
 func (t *WorkerProtectedTransport) DoProtected(ctx context.Context, request GenerateRequest, rpc RPCRequest) (*RPCResponse, error) {
 	contents, err := linkedContents(request.Contents)
 	if err != nil {
@@ -125,15 +124,18 @@ func (t *WorkerProtectedTransport) DoProtected(ctx context.Context, request Gene
 		return nil, err
 	}
 	page := contentsText(contents[max(len(contents)-1, 0):])
-	if lease, ok := AccountLeaseFromContext(ctx); ok && rpc.Method == "GenerateContent" && t.runs.rerun(lease.Account().ID, request.turnChain.tipOf(request.Contents)) {
-		page = ""
-		rounds := 0
+	if rpc.Method == "GenerateContent" {
+		run := pageRunContext{}
+		tip := request.turnChain.tipOf(request.Contents)
+		if !tip.model {
+			run.tip = tip.digest
+		}
 		for _, content := range request.Contents {
 			if content.Role == RoleUser {
-				rounds++
+				run.rounds++
 			}
 		}
-		ctx = context.WithValue(ctx, pageRerunKey{}, rounds)
+		ctx = context.WithValue(ctx, pageRunContextKey{}, run)
 	}
 	modelID := strings.TrimPrefix(strings.TrimSpace(request.Model), "models/")
 	return t.doPrepared(ctx, prompt, page, proofField, request.continuationProof, AccountSelection{
@@ -143,6 +145,17 @@ func (t *WorkerProtectedTransport) DoProtected(ctx context.Context, request Gene
 
 // doPrepared 为请求写入 proof 后经账户的 WAA 运行时发送，并写回运行时导出的 Cookie；proof 非空时写入该 proof
 func (t *WorkerProtectedTransport) doPrepared(
+	ctx context.Context, prompt, page string, proofField int, proof string, selection AccountSelection, rpc RPCRequest,
+) (*RPCResponse, error) {
+	response, err := t.sendPrepared(ctx, prompt, page, proofField, proof, selection, rpc)
+	if proof == "" && errors.Is(err, errPreparedPageChanged) && ctx.Err() == nil {
+		// Nothing was sent; prepare once on the current page.
+		return t.sendPrepared(ctx, prompt, page, proofField, proof, selection, rpc)
+	}
+	return response, err
+}
+
+func (t *WorkerProtectedTransport) sendPrepared(
 	ctx context.Context,
 	prompt string,
 	page string,
@@ -155,11 +168,13 @@ func (t *WorkerProtectedTransport) doPrepared(
 	if err != nil {
 		return nil, err
 	}
+	generation := lease.AuthGeneration()
 	browserState, err := worker.BrowserStorageState(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("读取浏览器 Cookie: %w", err)
 	}
-	authorization, err := t.transport.signer.Authorization(browserState)
+	session := &requestSession{state: browserState, at: time.Now().Truncate(time.Second)}
+	authorization, err := t.transport.signer.AuthorizationAt(session.state, session.at)
 	if err != nil {
 		return nil, err
 	}
@@ -169,8 +184,9 @@ func (t *WorkerProtectedTransport) doPrepared(
 		return nil, ErrAccountCoolingDown
 	}
 	reportRequestPhase(ctx, RequestPhaseSendingUpstream)
-	response, err := worker.SendProtected(ctx, ProtectedRequest{
+	response, err := worker.SendProtected(context.WithValue(ctx, requestSessionKey{}, session), ProtectedRequest{
 		URL: rpc.URL, Headers: headers, Body: rpc.Body, Prompt: prompt, PagePrompt: prepared.PagePrompt, ProofField: proofField, Proof: prepared.Proof,
+		page: prepared.page,
 	})
 	if err != nil {
 		return nil, err
@@ -178,12 +194,7 @@ func (t *WorkerProtectedTransport) doPrepared(
 	saving := &cookieSavingBody{ReadCloser: response.Body, done: make(chan struct{})}
 	go func() {
 		defer close(saving.done)
-		browserState, err := worker.BrowserStorageState(ctx)
-		if err != nil {
-			saving.err = fmt.Errorf("导出浏览器 Cookie: %w", err)
-			return
-		}
-		if err := lease.ReplaceCookies(browserState.Cookies); err != nil {
+		if err := lease.persistBrowserCookies(ctx, generation, worker.BrowserStorageState); err != nil {
 			saving.err = fmt.Errorf("保存浏览器 Cookie: %w", err)
 		}
 	}()
