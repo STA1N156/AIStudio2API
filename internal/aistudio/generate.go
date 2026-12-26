@@ -780,8 +780,15 @@ func speakerSegments(part Part, pattern *regexp.Regexp) []Part {
 
 // validateGenerateRequest 用各账户已载入的模型条目校验请求，任一条目接受即通过，目录未载入时交给生成路径
 func (c *Client) validateGenerateRequest(request GenerateRequest) error {
+	modelID := strings.TrimPrefix(strings.TrimSpace(request.Model), "models/")
+	c.catalogMu.RLock()
+	defer c.catalogMu.RUnlock()
 	var first error
-	for _, entry := range c.cachedModelEntries(request.Model) {
+	for _, catalog := range c.catalogs {
+		entry, exists := catalog.lookup(modelID)
+		if !exists {
+			continue
+		}
 		err := validateGenerateEntry(request, entry)
 		if err == nil {
 			return nil
