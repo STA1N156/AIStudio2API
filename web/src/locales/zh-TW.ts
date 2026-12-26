@@ -434,6 +434,9 @@ export const messages: Record<TranslationKey, string> = {
   'settings.initTimeout': '初始化逾時',
   'settings.requestTimeout': '請求逾時',
   'settings.warmWorkerLimit': '常駐 Worker 數',
+  'settings.flash38WarmMin': '3.8 Flash 可用環境保底',
+  'settings.flash38WarmMinHelp':
+    '維持指定數量的已就緒、未冷卻環境，含處理請求中的環境。受峰值上限限制，填 0 關閉。',
   'settings.maxActiveWorkers': '尖峰 Worker 上限',
   'settings.warmStartupConcurrency': 'Camoufox 同時啟動數',
   'settings.perAccountConcurrency': '每個帳號的同時請求數',

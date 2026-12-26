@@ -451,6 +451,9 @@ export const messages: Record<TranslationKey, string> = {
   'settings.initTimeout': '初期化のタイムアウト',
   'settings.requestTimeout': 'リクエストのタイムアウト',
   'settings.warmWorkerLimit': '常駐 Worker 数',
+  'settings.flash38WarmMin': '3.8 Flash の最低待機数',
+  'settings.flash38WarmMinHelp':
+    '処理中を含み、クールダウン中を除きます。ピーク上限まで確保し、0 で無効になります。',
   'settings.maxActiveWorkers': 'ピーク時の Worker 上限',
   'settings.warmStartupConcurrency': 'Camoufox の同時起動数',
   'settings.perAccountConcurrency': 'アカウントあたりの同時リクエスト数',

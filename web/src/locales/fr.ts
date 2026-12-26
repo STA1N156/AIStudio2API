@@ -453,6 +453,9 @@ export const messages: Record<TranslationKey, string> = {
   'settings.initTimeout': 'Délai d’initialisation',
   'settings.requestTimeout': 'Délai de requête',
   'settings.warmWorkerLimit': 'Workers préchauffés',
+  'settings.flash38WarmMin': 'Minimum de workers 3.8 Flash prêts',
+  'settings.flash38WarmMinHelp':
+    'Inclut les workers occupés, hors délai de récupération, dans la limite du plafond. 0 pour désactiver.',
   'settings.maxActiveWorkers': 'Limite de workers en pointe',
   'settings.warmStartupConcurrency': 'Démarrages Camoufox simultanés',
   'settings.perAccountConcurrency': 'Requêtes simultanées par compte',

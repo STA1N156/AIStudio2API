@@ -22,6 +22,7 @@ const (
 	defaultInitTimeout        = 2 * time.Minute
 	defaultRequestTimeout     = 30 * time.Minute
 	defaultWarmWorkerLimit    = 10
+	defaultFlash38WarmMin     = 300
 	defaultMaxActiveWorkers   = 20
 	camoufoxWarmWorkerLimit   = 5
 	camoufoxMaxActiveWorkers  = 10
@@ -39,6 +40,7 @@ var configKeys = [...]string{
 	"INIT_TIMEOUT",
 	"REQUEST_TIMEOUT",
 	"WARM_WORKER_LIMIT",
+	"FLASH_38_WARM_MIN",
 	"MAX_ACTIVE_WORKERS",
 	"WARM_STARTUP_CONCURRENCY",
 	"PER_ACCOUNT_CONCURRENCY",
@@ -150,6 +152,7 @@ type Config struct {
 	InitTimeout            time.Duration
 	RequestTimeout         time.Duration
 	WarmWorkerLimit        int
+	Flash38WarmMin         int
 	MaxActiveWorkers       int
 	WarmStartupConcurrency int
 	PerAccountConcurrency  int
@@ -205,6 +208,7 @@ func Default() Config {
 		InitTimeout:            defaultInitTimeout,
 		RequestTimeout:         defaultRequestTimeout,
 		WarmWorkerLimit:        defaultWarmWorkerLimit,
+		Flash38WarmMin:         defaultFlash38WarmMin,
 		MaxActiveWorkers:       defaultMaxActiveWorkers,
 		WarmStartupConcurrency: defaultWarmConcurrency,
 		PerAccountConcurrency:  defaultAccountConcurrency,
@@ -254,6 +258,14 @@ var configSetters = map[string]func(*Config, string) error{
 	"CONTINUATION_REWRITE":     boolSetter("CONTINUATION_REWRITE", func(c *Config) *bool { return &c.ContinuationRewrite }),
 	"LOG_MAX_TOTAL_MB":         intSetter("LOG_MAX_TOTAL_MB", func(c *Config) *int { return &c.LogMaxTotalMB }),
 	"WARM_WORKER_LIMIT":        intSetter("WARM_WORKER_LIMIT", func(c *Config) *int { return &c.WarmWorkerLimit }),
+	"FLASH_38_WARM_MIN": func(c *Config, value string) error {
+		n, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || n < 0 {
+			return fmt.Errorf("FLASH_38_WARM_MIN 必须是非负整数")
+		}
+		c.Flash38WarmMin = n
+		return nil
+	},
 	"MAX_ACTIVE_WORKERS":       intSetter("MAX_ACTIVE_WORKERS", func(c *Config) *int { return &c.MaxActiveWorkers }),
 	"WARM_STARTUP_CONCURRENCY": intSetter("WARM_STARTUP_CONCURRENCY", func(c *Config) *int { return &c.WarmStartupConcurrency }),
 	"PER_ACCOUNT_CONCURRENCY":  intSetter("PER_ACCOUNT_CONCURRENCY", func(c *Config) *int { return &c.PerAccountConcurrency }),
@@ -407,6 +419,12 @@ var configChecks = []configCheck{
 	{[]string{"REQUEST_TIMEOUT"}, func(c Config) error {
 		if c.RequestTimeout <= 0 {
 			return fmt.Errorf("REQUEST_TIMEOUT 必须是正数时长")
+		}
+		return nil
+	}},
+	{[]string{"FLASH_38_WARM_MIN"}, func(c Config) error {
+		if c.Flash38WarmMin < 0 {
+			return fmt.Errorf("FLASH_38_WARM_MIN 必须是非负整数")
 		}
 		return nil
 	}},
@@ -685,6 +703,7 @@ func (c Config) envValues() map[string]string {
 		"INIT_TIMEOUT":             c.InitTimeout.String(),
 		"REQUEST_TIMEOUT":          c.RequestTimeout.String(),
 		"WARM_WORKER_LIMIT":        strconv.Itoa(c.WarmWorkerLimit),
+		"FLASH_38_WARM_MIN":        strconv.Itoa(c.Flash38WarmMin),
 		"MAX_ACTIVE_WORKERS":       strconv.Itoa(c.MaxActiveWorkers),
 		"WARM_STARTUP_CONCURRENCY": strconv.Itoa(c.WarmStartupConcurrency),
 		"PER_ACCOUNT_CONCURRENCY":  strconv.Itoa(c.PerAccountConcurrency),

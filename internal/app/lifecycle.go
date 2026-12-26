@@ -23,7 +23,7 @@ import (
 type managedService interface {
 	aistudio.Service
 	State() string
-	ApplyCapacity(warmTarget int, maxActive int, startupConcurrency int, perAccountConcurrency int)
+	ApplyCapacity(warmTarget int, maxActive int, startupConcurrency int, perAccountConcurrency int, flash38WarmMin *int)
 	SetAPIKeyAccounts(map[string][]string)
 }
 
@@ -739,7 +739,7 @@ func (manager *runtimeManager) UpdateRuntimeConfig(ctx context.Context, value ap
 	if err == nil {
 		manager.current.service.SetAPIKeyAccounts(apiKeyAccounts(updated.APIKey, updated.APIKeyAccounts, manager.activeManagement))
 		manager.current.service.ApplyCapacity(
-			updated.WarmWorkerLimit, updated.MaxActiveWorkers, updated.WarmStartupConcurrency, updated.PerAccountConcurrency,
+			updated.WarmWorkerLimit, updated.MaxActiveWorkers, updated.WarmStartupConcurrency, updated.PerAccountConcurrency, updated.Flash38WarmMin,
 		)
 		manager.requestCapacity.Store(int64(updated.MaxActiveWorkers * updated.PerAccountConcurrency))
 		manager.allowEmptyOutput.Store(!updated.EmptyOutputError)

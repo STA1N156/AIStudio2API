@@ -448,6 +448,9 @@ export const messages: Record<TranslationKey, string> = {
   'settings.initTimeout': '초기화 제한 시간',
   'settings.requestTimeout': '요청 제한 시간',
   'settings.warmWorkerLimit': '상주 Worker 수',
+  'settings.flash38WarmMin': '3.8 Flash 최소 준비 워커 수',
+  'settings.flash38WarmMinHelp':
+    '처리 중인 워커는 포함하고 쿨다운 중인 워커는 제외합니다. 최대 워커 수를 넘지 않으며 0이면 꺼집니다.',
   'settings.maxActiveWorkers': '최대 Worker 수',
   'settings.warmStartupConcurrency': 'Camoufox 동시 시작 수',
   'settings.perAccountConcurrency': '계정당 동시 요청 수',

@@ -447,6 +447,9 @@ export const messages: Record<TranslationKey, string> = {
   'settings.initTimeout': 'Init timeout',
   'settings.requestTimeout': 'Request timeout',
   'settings.warmWorkerLimit': 'Warm workers',
+  'settings.flash38WarmMin': 'Minimum ready 3.8 Flash workers',
+  'settings.flash38WarmMinHelp':
+    'Includes busy workers, excludes cooldowns and respects the peak limit. Set to 0 to disable.',
   'settings.maxActiveWorkers': 'Peak worker limit',
   'settings.warmStartupConcurrency': 'Concurrent startups',
   'settings.perAccountConcurrency': 'Concurrent requests per account',

@@ -33,6 +33,7 @@ type accountWorkerManager struct {
 	globalProxy    string
 	initTimeout    time.Duration
 	warmTarget     atomic.Int64
+	flash38Min     atomic.Int64
 	maxActive      atomic.Int64
 	startup        startupLimiter
 	egressNav      egressNavGate
@@ -250,7 +251,10 @@ func (manager *accountWorkerManager) activeLimit() int {
 
 // expandInBackground 在后台为账户启动 Worker，就绪后由调度信号唤醒排队请求
 func (manager *accountWorkerManager) expandInBackground(accountID string, modelID string) {
-	ctx := manager.backgroundContext()
+	manager.expandWorker(manager.backgroundContext(), accountID, modelID)
+}
+
+func (manager *accountWorkerManager) expandWorker(ctx context.Context, accountID string, modelID string) {
 	go func() {
 		_, err := manager.ensureWorker(ctx, accountID, modelID, false, false)
 		if err == nil || ctx.Err() != nil || errors.Is(err, errAccountWorkerOpening) ||
@@ -1119,6 +1123,10 @@ func (manager *accountWorkerManager) startReservedWorker(
 	if reservation, ok := ctx.Value(startupReservationKey{}).(*startupReservation); ok {
 		reservation.release()
 	}
+	if err == nil && ctx.Value(flash38WarmKey{}) != nil && !manager.canStartFlash38(ctx, accountID) {
+		manager.startup.release()
+		err = errAccountWorkerCapacity
+	}
 	if err != nil {
 		if ownsLease {
 			_ = runtimeLease.Release()
@@ -1322,11 +1330,18 @@ func (manager *accountWorkerManager) idleWarmVictimFor(excludeID string, modelID
 // before 非零时只选此前已空闲且不在启动的 Worker，调用方持有 rebalanceMu。
 func (manager *accountWorkerManager) idleWarmVictimBefore(excludeID string, modelID string, coolingOnly bool, before time.Time) string {
 	warm := manager.WarmAccountIDs()
+	var protected map[string]bool
+	if target := manager.flash38Target(); !before.IsZero() && target > 0 && len(warm) <= manager.activeLimit() {
+		eligible, _ := manager.pool.WarmModelPlan(flash38Model, warm, 0, 0)
+		if len(eligible) <= target {
+			protected = eligible
+		}
+	}
 	var selected string
 	var selectedUsed time.Time
 	selectedCooling := false
 	for _, accountID := range warm {
-		if accountID == excludeID || manager.victimReserved(accountID) {
+		if accountID == excludeID || protected[accountID] || manager.victimReserved(accountID) {
 			continue
 		}
 		if !before.IsZero() && manager.openings[accountID] != nil {
@@ -1454,6 +1469,10 @@ func (manager *accountWorkerManager) ensureWorker(
 		}
 		victim := ""
 		if !replacing && occupancy.slots >= manager.activeLimit() {
+			if ctx.Value(flash38WarmKey{}) != nil {
+				manager.rebalanceMu.Unlock()
+				return nil, errAccountWorkerCapacity
+			}
 			victim = manager.idleWarmVictimFor(accountID, modelID, len(manager.openings) > 0)
 			if victim == "" {
 				manager.rebalanceMu.Unlock()

@@ -426,6 +426,7 @@ export interface ServiceConfig {
   init_timeout: string
   request_timeout: string
   warm_worker_limit: number
+  flash_38_warm_min: number
   max_active_workers: number
   warm_startup_concurrency: number
   per_account_concurrency: number

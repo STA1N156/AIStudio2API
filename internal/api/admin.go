@@ -357,6 +357,7 @@ type RuntimeConfig struct {
 	InitTimeout               string               `json:"init_timeout"`
 	RequestTimeout            string               `json:"request_timeout"`
 	WarmWorkerLimit           int                  `json:"warm_worker_limit"`
+	Flash38WarmMin            *int                 `json:"flash_38_warm_min"`
 	MaxActiveWorkers          int                  `json:"max_active_workers"`
 	WarmStartupConcurrency    int                  `json:"warm_startup_concurrency"`
 	PerAccountConcurrency     int                  `json:"per_account_concurrency"`

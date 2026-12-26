@@ -74,6 +74,7 @@ const sections: {
     icon: 'capacity',
     fields: [
       'warm_worker_limit',
+      'flash_38_warm_min',
       'max_active_workers',
       'warm_startup_concurrency',
       'per_account_concurrency',
@@ -740,6 +741,24 @@ async function saveConfig(): Promise<void> {
                 </div>
                 <p class="text-xs text-gray-500">{{ capacitySummary }}</p>
               </div>
+            </SettingRow>
+            <SettingRow
+              :label="t('settings.flash38WarmMin')"
+              control-id="setting-flash-38-warm-min"
+              :description="t('settings.flash38WarmMinHelp')"
+              effect="immediate"
+              :changed="changedFields.has('flash_38_warm_min')"
+              :env="environmentKey('flash_38_warm_min')"
+            >
+              <input
+                id="setting-flash-38-warm-min"
+                v-model.number="form.flash_38_warm_min"
+                :class="inputClass"
+                type="number"
+                min="0"
+                step="1"
+                required
+              />
             </SettingRow>
             <SettingRow
               :label="t('settings.routingStrategy')"

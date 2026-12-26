@@ -123,8 +123,8 @@ func (*emptySettingsService) Models(context.Context) ([]aistudio.Model, error) {
 func (*emptySettingsService) CountTokens(context.Context, aistudio.TokenCountRequest) (aistudio.TokenCount, error) {
 	return aistudio.TokenCount{}, nil
 }
-func (*emptySettingsService) State() string                    { return "RUNNING" }
-func (*emptySettingsService) ApplyCapacity(int, int, int, int) {}
+func (*emptySettingsService) State() string                          { return "RUNNING" }
+func (*emptySettingsService) ApplyCapacity(int, int, int, int, *int) {}
 func (s *emptySettingsService) Generate(context.Context, aistudio.GenerateRequest) (<-chan aistudio.Event, error) {
 	s.calls++
 	events := make(chan aistudio.Event, 1)

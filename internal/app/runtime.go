@@ -79,6 +79,7 @@ func newRuntime(
 		cfg.WarmWorkerLimit, cfg.MaxActiveWorkers, cfg.WarmStartupConcurrency,
 	)
 	workers.sharedBrowser = cfg.CamoufoxBrowserMode == "shared"
+	workers.flash38Min.Store(int64(cfg.Flash38WarmMin))
 	transport, err := aistudio.NewMakerSuiteHTTPTransport(aistudio.HTTPTransportOptions{
 		Pool: pool, Signer: aistudio.NewSigner(), Headers: workers, GlobalProxy: globalProxy,
 	})
@@ -403,6 +404,7 @@ func (service *trackedService) Start(ctx context.Context, launching func()) ([]a
 	if err != nil {
 		return models, false, service.finishLaunch(transitionDone, dataCancel, catalogDone, err)
 	}
+	go service.workers.maintainFlash38(dataContext)
 	return models, true, nil
 }
 
@@ -883,8 +885,11 @@ func (service *trackedService) SetAPIKeyAccounts(accounts map[string][]string) {
 	service.pool.SetAPIKeyAccounts(accounts)
 }
 
-func (service *trackedService) ApplyCapacity(warmTarget int, maxActive int, startupConcurrency int, perAccountConcurrency int) {
+func (service *trackedService) ApplyCapacity(warmTarget int, maxActive int, startupConcurrency int, perAccountConcurrency int, flash38WarmMin *int) {
 	service.pool.SetPerAccountConcurrency(perAccountConcurrency)
+	if flash38WarmMin != nil {
+		service.workers.flash38Min.Store(int64(*flash38WarmMin))
+	}
 	service.workers.SetCapacity(warmTarget, maxActive, startupConcurrency)
 	service.lifecycleMu.Lock()
 	dataContext := service.dataContext

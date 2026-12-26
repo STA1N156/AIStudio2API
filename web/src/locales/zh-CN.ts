@@ -429,6 +429,9 @@ export const messages = {
   'settings.initTimeout': '初始化超时',
   'settings.requestTimeout': '请求超时',
   'settings.warmWorkerLimit': '常驻 Worker 数',
+  'settings.flash38WarmMin': '3.8 Flash 可用环境保底',
+  'settings.flash38WarmMinHelp':
+    '保持指定数量的已就绪、未冷却环境，含正在接单的环境。受峰值上限约束，填 0 关闭。',
   'settings.maxActiveWorkers': '峰值 Worker 上限',
   'settings.warmStartupConcurrency': '同时启动数',
   'settings.perAccountConcurrency': '单账户请求并发',

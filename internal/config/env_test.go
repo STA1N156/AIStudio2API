@@ -28,6 +28,24 @@ func readTestEnv(t *testing.T, path string) string {
 	return string(data)
 }
 
+func TestFlash38WarmMin(t *testing.T) {
+	path := writeTestEnv(t, "")
+	cfg, err := Load(path)
+	if err != nil || cfg.Flash38WarmMin != 300 {
+		t.Fatal("default", cfg.Flash38WarmMin, err)
+	}
+	for _, n := range []int{0, 450, 300} {
+		cfg.Flash38WarmMin = n
+		if err := cfg.Save(path); err != nil {
+			t.Fatal(err)
+		}
+		got, err := Load(path)
+		if err != nil || got.Flash38WarmMin != n {
+			t.Fatal("round trip", got.Flash38WarmMin, err)
+		}
+	}
+}
+
 // TestSaveWritesOnlyChangedKeys 核对保存写入 WAA 后端与其余和默认值不同的键，未写的键取当前默认值
 func TestSaveWritesOnlyChangedKeys(t *testing.T) {
 	path := writeTestEnv(t, "")

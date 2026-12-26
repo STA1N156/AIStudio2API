@@ -366,6 +366,7 @@
   "WAA 解释器缺少初始化函数": "WAA interpreter missing initialization function",
   "WAA 预热已在进行": "WAA warmup already in progress",
   "WARM_STARTUP_CONCURRENCY 必须是 1 到 MAX_ACTIVE_WORKERS": "WARM_STARTUP_CONCURRENCY must be 1 to MAX_ACTIVE_WORKERS",
+  "FLASH_38_WARM_MIN 必须是非负整数": "FLASH_38_WARM_MIN must be a non-negative integer",
   "WARM_WORKER_LIMIT 必须是正整数": "WARM_WORKER_LIMIT must be a positive integer",
   "Waa/Create challenge 字段不足: %d": "Waa/Create challenge insufficient fields: {0}",
   "Waa/Create challenge 缺少解释器标识或程序": "Waa/Create challenge missing interpreter identifier or program",
