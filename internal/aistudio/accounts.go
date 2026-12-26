@@ -3298,27 +3298,34 @@ func (p *AccountPool) BootstrapModel(accountID string) (string, error) {
 func (p *AccountPool) accountBootstrapModels(account *Account) []string {
 	models := make([]string, 0, len(account.Models))
 	seen := make(map[string]struct{}, len(account.Models))
-	appendModel := func(modelID string) {
-		if _, exists := seen[modelID]; exists || !p.modelTierAllowedLocked(account, modelID) || !waaBootstrapModelEligible(account, modelID) {
+	appendModel := func(modelID string, entry *Model) {
+		if _, exists := seen[modelID]; exists || !p.modelTierAllowedLocked(account, modelID) {
+			return
+		}
+		// 当前条目满足条件即可通过，否则仍查找同名条目和别名。
+		if (entry == nil || !bootstrapChatModel(entry)) && !waaBootstrapModelEligible(account, modelID) {
 			return
 		}
 		seen[modelID] = struct{}{}
 		models = append(models, modelID)
 	}
-	appendModel(preferredBootstrapModelID)
-	for _, model := range account.Models {
-		appendModel(model.ID)
+	appendModel(preferredBootstrapModelID, nil)
+	for i := range account.Models {
+		appendModel(account.Models[i].ID, &account.Models[i])
 	}
 	return models
 }
 
+func bootstrapChatModel(model *Model) bool {
+	return hasMethod(*model, "generateContent") && model.Capabilities["chat_model"] && !model.Capabilities["assistant_route"]
+}
+
 func waaBootstrapModelEligible(account *Account, modelID string) bool {
-	for _, model := range account.Models {
-		if !modelMatchesID(model, modelID) || !hasMethod(model, "generateContent") ||
-			!model.Capabilities["chat_model"] || model.Capabilities["assistant_route"] {
-			continue
+	for i := range account.Models {
+		model := &account.Models[i]
+		if modelMatchesID(*model, modelID) && bootstrapChatModel(model) {
+			return true
 		}
-		return true
 	}
 	return false
 }

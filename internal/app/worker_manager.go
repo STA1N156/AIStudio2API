@@ -1735,6 +1735,16 @@ func (manager *accountWorkerManager) fillWarm(ctx context.Context, first chan<- 
 			notify(errors.Join(failures.Join(warmAccountError), err))
 			return
 		}
+		// 重新筛选前收齐已有的启动结果，不等待仍在启动的账户。
+	drainResults:
+		for len(starting) > 0 {
+			select {
+			case result := <-results:
+				collect(result)
+			default:
+				break drainResults
+			}
+		}
 		warm := manager.WarmAccountIDs()
 		limit := manager.warmLimit()
 		if len(warm) >= limit {
