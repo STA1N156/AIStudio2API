@@ -3004,11 +3004,20 @@ func (p *AccountPool) statusSnapshot(includeCooldowns bool) *AccountPool {
 
 // DispatchCandidates can omit standby accounts while a warm lease is available.
 // A missed lease must be retried with the full set before starting or evicting workers.
-func (p *AccountPool) DispatchCandidates(ctx context.Context, selection AccountSelection, warm []string, tryWarm bool) (AccountCandidateGroups, bool, error) {
+func (p *AccountPool) DispatchCandidates(ctx context.Context, selection AccountSelection, warm []string, tryWarm bool, tried map[string]struct{}) (AccountCandidateGroups, bool, error) {
+	untried := func(ids []string) []string {
+		if len(tried) == 0 {
+			return ids
+		}
+		return slices.DeleteFunc(slices.Clone(ids), func(id string) bool {
+			_, seen := tried[strings.TrimSpace(id)]
+			return seen
+		})
+	}
 	if tryWarm && len(warm) > 0 && selection.AllowedAccountIDs == nil && selection.PreferredAccountID == "" &&
 		selection.AccountID == "" && selection.ResourceID == "" && contextAccount(ctx) == "" {
 		candidate := selection
-		candidate.AllowedAccountIDs = warm
+		candidate.AllowedAccountIDs = untried(warm)
 		candidate = p.scopedSelection(ctx, candidate)
 		candidate.ModelID = strings.TrimPrefix(strings.TrimSpace(candidate.ModelID), "models/")
 		p.mu.Lock()
@@ -3017,6 +3026,13 @@ func (p *AccountPool) DispatchCandidates(ctx context.Context, selection AccountS
 		if err == nil && len(groups.WarmReady)+len(groups.WarmAvailable) > 0 {
 			return groups, true, nil
 		}
+	}
+	// 只在热环境无法接单时才整理完整范围，空列表必须保留为无候选。
+	if len(tried) != 0 {
+		if selection.AllowedAccountIDs == nil {
+			selection.AllowedAccountIDs = p.EnabledAccounts()
+		}
+		selection.AllowedAccountIDs = untried(selection.AllowedAccountIDs)
 	}
 	groups, err := p.ClassifyCandidates(ctx, selection, warm)
 	return groups, false, err

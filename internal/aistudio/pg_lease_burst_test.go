@@ -56,9 +56,9 @@ func benchmarkPGBurstLease(b *testing.B, scarce bool) {
 					sel := AccountSelection{ModelID: "test-flash", Method: "generateContent"}
 					var warmOnly bool
 					if fast, ok := any(p).(interface {
-						DispatchCandidates(context.Context, AccountSelection, []string, bool) (AccountCandidateGroups, bool, error)
+						DispatchCandidates(context.Context, AccountSelection, []string, bool, map[string]struct{}) (AccountCandidateGroups, bool, error)
 					}); ok {
-						g, warmOnly, err = fast.DispatchCandidates(ctx, sel, warm, tryWarm)
+						g, warmOnly, err = fast.DispatchCandidates(ctx, sel, warm, tryWarm, nil)
 					} else {
 						g, err = p.ClassifyCandidates(ctx, sel, warm)
 					}

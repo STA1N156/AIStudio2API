@@ -43,9 +43,10 @@ func TestPGWarmDispatchRespectsScopeAndCooldown(t *testing.T) {
 	}
 	p := NewAccountPool(accounts, 5)
 	sel := AccountSelection{ModelID: "models/test-flash", Method: "generateContent"}
+	var tried map[string]struct{}
 	check := func(key string, fast bool, wantWarm, wantCold int) {
 		t.Helper()
-		g, shortcut, err := p.DispatchCandidates(context.WithValue(context.Background(), apiKeyContextKey{}, key), sel, []string{"warm"}, true)
+		g, shortcut, err := p.DispatchCandidates(context.WithValue(context.Background(), apiKeyContextKey{}, key), sel, []string{"warm"}, true, tried)
 		if err != nil || shortcut != fast || len(g.WarmReady) != wantWarm || len(g.StandbyReady) != wantCold {
 			t.Fatalf("fast=%v warm=%d cold=%d err=%v", shortcut, len(g.WarmReady), len(g.StandbyReady), err)
 		}
@@ -53,6 +54,14 @@ func TestPGWarmDispatchRespectsScopeAndCooldown(t *testing.T) {
 	check("", true, 1, 0)
 	p.apiKeyAccounts = map[string][]string{"restricted": {"cold"}}
 	check("restricted", false, 0, 1)
+	tried = map[string]struct{}{"cold": {}}
+	check("", true, 1, 0)
+	check("restricted", false, 0, 0)
+	tried = map[string]struct{}{"warm": {}}
+	check("", false, 0, 1)
+	tried["cold"] = struct{}{}
+	check("", false, 0, 0)
+	tried = nil
 	sel.PreferredAccountID = "cold"
 	check("", false, 1, 1)
 	sel.PreferredAccountID = ""

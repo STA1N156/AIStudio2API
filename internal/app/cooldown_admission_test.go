@@ -35,7 +35,7 @@ func TestConfirmedCooldownBypassesOccupiedDispatchQueue(t *testing.T) {
 		go func() {
 			var n int
 			var waited time.Duration
-			_, err := s.acquireWarmLease(ctx, sel, false, &n, &waited)
+			_, err := s.acquireWarmLease(ctx, sel, nil, false, &n, &waited)
 			results <- err
 		}()
 	}
@@ -58,8 +58,23 @@ func TestConfirmedCooldownBypassesOccupiedDispatchQueue(t *testing.T) {
 	defer stop()
 	var failures int
 	var waited time.Duration
-	if _, err := s.acquireWarmLease(short, sel, false, &failures, &waited); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := s.acquireWarmLease(short, sel, nil, false, &failures, &waited); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("short cooldown should still wait its turn: %v", err)
+	}
+}
+
+func TestRetryQueuesBehindFreshRequest(t *testing.T) {
+	d := newDispatchQueue()
+	sel := aistudio.AccountSelection{ModelID: "flash", Method: "generateContent"}
+	head := d.join(dispatchKey(sel))
+	defer d.leave(head)
+	s := &trackedService{pool: aistudio.NewAccountPool(nil, 1), workers: &accountWorkerManager{dispatch: d}}
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
+	defer cancel()
+	tried := map[string]struct{}{"failed": {}}
+	_, err := s.acquireWarmLease(ctx, sel, tried, false, new(int), new(time.Duration))
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("retry bypassed the first waiter: %v", err)
 	}
 }
 

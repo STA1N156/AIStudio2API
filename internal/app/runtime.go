@@ -1467,27 +1467,38 @@ func (closer *trackedMediaReadCloser) Close() error {
 }
 
 // acquireWarmLease 取得 Worker 已就绪的账户租约，同条件的请求按到达先后取号；全部账户冷却时排队等待恢复，一个请求等冷却恢复累计不超过 cooldownQueueLimit，cooled 是它已等的时长，最早恢复的是权限拒绝冷却时不排队；quotaFallback 为 true 时不再排队后改用套餐限额、每日限额或权限拒绝冷却中的账户；冷 Worker 启动失败后换到其他账户计入 failures，超过换号上限时返回启动失败
-func (service *trackedService) acquireWarmLease(ctx context.Context, selection aistudio.AccountSelection, quotaFallback bool, failures *int, cooled *time.Duration) (*aistudio.AccountLease, error) {
+func (service *trackedService) acquireWarmLease(ctx context.Context, selection aistudio.AccountSelection, tried map[string]struct{}, quotaFallback bool, failures *int, cooled *time.Duration) (*aistudio.AccountLease, error) {
 	fixedAccount := strings.TrimSpace(selection.AccountID) != "" || strings.TrimSpace(selection.ResourceID) != ""
+	if _, seen := tried[selection.PreferredAccountID]; seen {
+		selection.PreferredAccountID = ""
+	}
 	failedWorkers := make(map[string]struct{})
 	var promoteFailure error
 	dispatch := service.workers.dispatch
 	forceFull := false
 	var waiter *dispatchWaiter
 	wait := func(delay time.Duration) error {
+		// 换号请求可能用尽自己的候选。等待期间让后面的请求使用它跳过的账户。
+		if len(tried) > 0 && !fixedAccount {
+			changed := service.pool.Changed()
+			dispatch.setStarting(waiter, true)
+			defer dispatch.setStarting(waiter, false)
+			return waitScheduling(ctx, changed, delay)
+		}
 		return waitScheduling(ctx, waiter.wake, delay)
 	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if !quotaFallback {
+		if !quotaFallback && len(tried) == 0 {
 			if cd, ok := service.pool.ConfirmedCooldown(ctx, selection); ok &&
 				(time.Until(cd.Until) > cooldownQueueLimit-*cooled || strings.HasPrefix(cd.Reason, aistudio.AccountRejectionKind)) {
 				return nil, &aistudio.AllCoolingError{ModelID: selection.ModelID, Until: cd.Until, Reason: cd.Reason}
 			}
 		}
 		if waiter == nil {
+			// 同一调度范围内首次请求和换号一起排队，已尝试账户只影响本次选号。
 			waiter = dispatch.join(dispatchKey(selection))
 			if waiter == nil {
 				return nil, modelQueueFullError{}
@@ -1495,13 +1506,13 @@ func (service *trackedService) acquireWarmLease(ctx context.Context, selection a
 			defer dispatch.leave(waiter)
 		}
 		if !dispatch.turn(waiter) {
-			if err := wait(schedulingRecheck); err != nil {
+			if err := waitScheduling(ctx, waiter.wake, schedulingRecheck); err != nil {
 				return nil, err
 			}
 			continue
 		}
 		warm := service.workers.ReadyWarmAccountIDs()
-		groups, warmOnly, err := service.pool.DispatchCandidates(ctx, selection, warm, !forceFull && len(failedWorkers) == 0)
+		groups, warmOnly, err := service.pool.DispatchCandidates(ctx, selection, warm, !forceFull && len(failedWorkers) == 0, tried)
 		forceFull = false
 		if err != nil {
 			return nil, err
@@ -2025,7 +2036,7 @@ func (service *trackedService) generateWithRetry(
 	if unbound || fileBound {
 		retry.maxAttempts = max(len(service.pool.EnabledAccounts()), 1)
 	}
-	retry.attempted = make(map[string]struct{}, retry.maxAttempts)
+	retry.attempted = make(map[string]struct{})
 	requestSize := requestInputBytes(request)
 	assistant := service.pool.AssistantModel(modelID)
 	preferredAccountID := ""
@@ -2084,27 +2095,23 @@ func (service *trackedService) generateWithRetry(
 			selection.PreferredChannel = ""
 			fallbackReason = "Build 拒绝请求参数"
 		}
-		if (unbound || fileBound) && len(retry.attempted) > 0 {
-			selection.AllowedAccountIDs = []string{}
-			for _, accountID := range service.pool.EnabledAccounts() {
-				if _, exists := retry.attempted[accountID]; !exists {
-					selection.AllowedAccountIDs = append(selection.AllowedAccountIDs, accountID)
-				}
-			}
+		var tried map[string]struct{}
+		if unbound || fileBound {
+			tried = retry.attempted
 		}
 		queueStartedAt := time.Now()
 		queueWait := startWaitReporter(func(waited time.Duration) {
 			service.requests.logRequestProgress(request.ID, "request", "WARN", "排队等待", "waited", waited, "model", modelID)
 		})
 		quotaFallback := false
-		lease, acquireErr := service.acquireWarmLease(requestCtx, selection, quotaFallback, &retry.failures, &retry.cooled)
+		lease, acquireErr := service.acquireWarmLease(requestCtx, selection, tried, quotaFallback, &retry.failures, &retry.cooled)
 		var buildCooling *aistudio.AllCoolingError
 		if acquireErr != nil && selection.Channel == aistudio.ChannelBuild && requestCtx.Err() == nil && !aistudio.RequestBuildOnly(request) &&
 			(errors.Is(acquireErr, aistudio.ErrNoEligibleAccount) || errors.As(acquireErr, &buildCooling)) {
 			// 没有账户能经 Build 服务时改用 Playground，Playground 无法表达的设置按其最接近的形式发送
 			selection.Channel = ""
 			fallbackReason = "Build 通道没有可用账户"
-			lease, acquireErr = service.acquireWarmLease(requestCtx, selection, quotaFallback, &retry.failures, &retry.cooled)
+			lease, acquireErr = service.acquireWarmLease(requestCtx, selection, tried, quotaFallback, &retry.failures, &retry.cooled)
 		}
 		queueDelayed := queueWait.finish()
 		if acquireErr == nil && selection.PreferredChannel == aistudio.ChannelBuild && lease.Channel() != aistudio.ChannelBuild {
@@ -2439,13 +2446,8 @@ func (service *trackedService) continuationAccount(ctx context.Context, requestI
 			return nil, aistudio.ErrNoEligibleAccount
 		}
 	}
-	selection := aistudio.AccountSelection{ModelID: modelID, Method: "generateContent", PlaygroundOnly: true, AllowedAccountIDs: []string{}}
-	for _, accountID := range service.pool.EnabledAccounts() {
-		if _, exists := failed[accountID]; !exists {
-			selection.AllowedAccountIDs = append(selection.AllowedAccountIDs, accountID)
-		}
-	}
-	lease, acquireErr := service.acquireWarmLease(ctx, selection, false, &attempt.failures, new(time.Duration))
+	selection := aistudio.AccountSelection{ModelID: modelID, Method: "generateContent", PlaygroundOnly: true}
+	lease, acquireErr := service.acquireWarmLease(ctx, selection, failed, false, &attempt.failures, new(time.Duration))
 	if acquireErr != nil {
 		return nil, acquireErr
 	}
