@@ -343,7 +343,7 @@ func (manager *accountWorkerManager) runtimeAvailable(accountIDs []string) ([]st
 }
 
 // workerIdleTimeout 为超出热池目标的 Worker 空闲多久后关闭
-const workerIdleTimeout = 5 * time.Minute
+const workerIdleTimeout = 3 * time.Minute
 
 // reapIdleWorkers 定期关闭超出热池目标且空闲超时的 Worker
 func (manager *accountWorkerManager) reapIdleWorkers() {
@@ -372,21 +372,15 @@ func (manager *accountWorkerManager) reapIdleWorkers() {
 func (manager *accountWorkerManager) reapIdleWorker(before time.Time) bool {
 	manager.rebalanceMu.Lock()
 	warm := len(manager.WarmAccountIDs())
-	if len(manager.openings) > 0 || warm <= manager.warmLimit() {
+	if warm <= manager.warmLimit() {
 		manager.rebalanceMu.Unlock()
 		return false
 	}
-	victim := manager.idleWarmVictim("")
+	if warm > manager.activeLimit() {
+		before = time.Now()
+	}
+	victim := manager.idleWarmVictimBefore("", "", false, before)
 	if victim == "" {
-		manager.rebalanceMu.Unlock()
-		return false
-	}
-	manager.mu.RLock()
-	account := manager.accounts[victim]
-	manager.mu.RUnlock()
-	_, lastUsed := manager.pool.Activity(victim)
-	if warm <= manager.activeLimit() &&
-		(lastUsed.After(before) || account != nil && time.Unix(0, account.readyAt.Load()).After(before)) {
 		manager.rebalanceMu.Unlock()
 		return false
 	}
@@ -1322,12 +1316,20 @@ func (manager *accountWorkerManager) victimReserved(accountID string) bool {
 
 // idleWarmVictimFor 选择空闲热 Worker，优先冷却中的账户，其次最久未用；coolingOnly 时只返回冷却中的账户
 func (manager *accountWorkerManager) idleWarmVictimFor(excludeID string, modelID string, coolingOnly bool) string {
+	return manager.idleWarmVictimBefore(excludeID, modelID, coolingOnly, time.Time{})
+}
+
+// before 非零时只选此前已空闲且不在启动的 Worker，调用方持有 rebalanceMu。
+func (manager *accountWorkerManager) idleWarmVictimBefore(excludeID string, modelID string, coolingOnly bool, before time.Time) string {
 	warm := manager.WarmAccountIDs()
 	var selected string
 	var selectedUsed time.Time
 	selectedCooling := false
 	for _, accountID := range warm {
 		if accountID == excludeID || manager.victimReserved(accountID) {
+			continue
+		}
+		if !before.IsZero() && manager.openings[accountID] != nil {
 			continue
 		}
 		manager.mu.RLock()
@@ -1344,6 +1346,9 @@ func (manager *accountWorkerManager) idleWarmVictimFor(excludeID string, modelID
 		}
 		busy, lastUsed := manager.pool.Activity(accountID)
 		if busy {
+			continue
+		}
+		if !before.IsZero() && (lastUsed.After(before) || time.Unix(0, account.readyAt.Load()).After(before)) {
 			continue
 		}
 		cooling := manager.pool.AccountCoolingDown(accountID, modelID)
