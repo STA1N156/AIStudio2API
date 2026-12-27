@@ -77,15 +77,20 @@ type goWAARuntime struct {
 	// pageCache 是账户页面子资源的 HTTP 缓存元数据，重新载入后的页面与原页面共用
 	pageCache *pageCache
 
-	vmMu            sync.Mutex
-	vm              *waa.Runtime
-	vmExpires       time.Time
-	refreshing      *vmRefresh
-	interpreterHash string
-	interpreter     string
-	closed          bool
-	refreshTimer    *time.Timer
-	incidentsTimer  *time.Timer
+	vmMu                 sync.Mutex
+	vm                   *waa.Runtime
+	vmExpires            time.Time
+	refreshing           *vmRefresh
+	vmRequests           map[*waa.Runtime]int
+	permissionFailures   int
+	permissionRefreshAt  time.Time
+	permissionRecoveries int
+	permissionRetryAfter time.Time
+	interpreterHash      string
+	interpreter          string
+	closed               bool
+	refreshTimer         *time.Timer
+	incidentsTimer       *time.Timer
 	// pointer 是本页面上可信指针与焦点所在的位置，本页面新建的 VM 共用
 	pointer *waa.Pointer
 	// rhythm 是账户点击与粘贴的事件节奏
@@ -1252,10 +1257,11 @@ func (runtime *goWAARuntime) refreshVM() *vmRefresh {
 			runtime.closeVM(vm)
 			err = errors.New("SpiderMonkey WAA runtime 已关闭")
 		default:
-			if previous != nil {
+			if previous != nil && runtime.vmRequests[previous] == 0 {
 				runtime.closeVM(previous)
 			}
 			runtime.vm = vm
+			runtime.permissionFailures = 0
 			runtime.scheduleRefresh()
 		}
 		refresh.err = err
@@ -1441,6 +1447,12 @@ func (runtime *goWAARuntime) SendProtected(ctx context.Context, rawURL string, h
 		runID = runtime.runs.current()
 		runtime.vmMu.Lock()
 		running, runtime.running = runtime.running, nil
+		if running != nil {
+			if runtime.vmRequests == nil {
+				runtime.vmRequests = make(map[*waa.Runtime]int)
+			}
+			runtime.vmRequests[running]++
+		}
 		runtime.vmMu.Unlock()
 		turn = runtime.elements.turn(body, counting)
 		if turn != nil {
@@ -1463,6 +1475,7 @@ func (runtime *goWAARuntime) SendProtected(ctx context.Context, rawURL string, h
 	response, err := runtime.doWithSession(ctx, http.MethodPost, rawURL, body, request, session)
 	if err != nil {
 		runtime.runs.finish(runID, false)
+		runtime.finishVMRequest(running, 0, nil)
 		return nil, err
 	}
 	if running == nil {
@@ -1472,7 +1485,7 @@ func (runtime *goWAARuntime) SendProtected(ctx context.Context, rawURL string, h
 		return &camoufoxnative.ProtectedResponse{StatusCode: response.StatusCode, Header: response.Header, Body: response.Body}, nil
 	}
 	go running.Replaced(context.Background())
-	return &camoufoxnative.ProtectedResponse{StatusCode: response.StatusCode, Header: response.Header, Body: &runningBody{ReadCloser: response.Body, vm: running, turn: turn, runtime: runtime, runID: runID, accepted: response.StatusCode == http.StatusOK}}, nil
+	return &camoufoxnative.ProtectedResponse{StatusCode: response.StatusCode, Header: response.Header, Body: &runningBody{ReadCloser: response.Body, vm: running, turn: turn, runtime: runtime, runID: runID, status: response.StatusCode}}, nil
 }
 
 // runningBody 是点击 Run、Rerun 或提交函数结果后 GenerateContent 的响应正文，读到第一个思考 Part 时记录思考面板、第一个函数调用 Part 时记录函数调用块，关闭时在 VM 中派发指针下元素被替换的事件，并以响应末尾的 usage 记录回答结束，再按正文是否读到结尾处理页面问卷
@@ -1489,10 +1502,11 @@ type runningBody struct {
 	// reads 是读到数据的次数，textFrom 是 tail 中查找回答正文 Part 的起点
 	reads, textFrom int
 	// runtime 是发出这次 GenerateContent 的页面，ended 表示正文已读到结尾
-	runtime  *goWAARuntime
-	ended    bool
-	runID    uint64
-	accepted bool
+	runtime   *goWAARuntime
+	ended     bool
+	runID     uint64
+	status    int
+	errorBody []byte
 }
 
 // runningTailSize 是响应正文保留的末尾字节数，覆盖最后一帧 usage 之后的字段
@@ -1509,6 +1523,9 @@ var (
 func (body *runningBody) Read(buffer []byte) (int, error) {
 	read, err := body.ReadCloser.Read(buffer)
 	body.ended = body.ended || err == io.EOF
+	if body.status == http.StatusForbidden && len(body.errorBody) < runningTailSize {
+		body.errorBody = append(body.errorBody, buffer[:min(read, runningTailSize-len(body.errorBody))]...)
+	}
 	if read > 0 && body.turn != nil {
 		start := len(body.tail)
 		body.tail = append(body.tail, buffer[:read]...)
@@ -1570,9 +1587,17 @@ func answerTextPart(data []byte, from int) (bool, int) {
 
 // Close 关闭响应正文，派发一次指针下元素被替换的事件，记录回答结束并处理页面问卷
 func (body *runningBody) Close() error {
+	err := body.ReadCloser.Close()
 	body.once.Do(func() {
-		go body.vm.Replaced(context.Background())
-		completed := body.accepted && body.ended && frameUsagePattern.Match(body.tail)
+		go func() {
+			_ = body.vm.Replaced(context.Background())
+			status := 0
+			if body.ended {
+				status = body.status
+			}
+			body.runtime.finishVMRequest(body.vm, status, body.errorBody)
+		}()
+		completed := body.status == http.StatusOK && body.ended && frameUsagePattern.Match(body.tail)
 		body.runtime.runs.finish(body.runID, completed)
 		if body.turn != nil {
 			if matches := frameUsagePattern.FindAllSubmatch(body.tail, -1); matches != nil {
@@ -1588,7 +1613,7 @@ func (body *runningBody) Close() error {
 			body.runtime.surveyEnded(completed)
 		}
 	})
-	return body.ReadCloser.Close()
+	return err
 }
 
 // StorageCookies 返回账户当前 Cookie，格式与 Camoufox storage.getCookies 导出一致
