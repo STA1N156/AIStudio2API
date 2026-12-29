@@ -3,9 +3,24 @@ package aistudio
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
+
+func TestOrderLiveWarmCandidatesSkipsDeletedAccount(t *testing.T) {
+	pool := priorityTestPool(4, 1)
+	pool.SetRoutingStrategy("round-robin")
+	first, removed, second, priority := pool.accounts[0].ID, pool.accounts[1].ID, pool.accounts[2].ID, pool.accounts[3].ID
+	candidates := []string{first, removed, second, priority}
+	if _, err := pool.Remove(removed, func(*Account) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{priority, first, second}
+	if got := pool.orderLiveWarmCandidates(candidates); !slices.Equal(got, want) {
+		t.Fatalf("warm candidate order = %v, want %v", got, want)
+	}
+}
 
 func priorityTestPool(count, priorityCount int) *AccountPool {
 	accounts := make([]*Account, count)

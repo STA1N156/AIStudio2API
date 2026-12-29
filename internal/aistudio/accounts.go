@@ -2432,8 +2432,15 @@ func (p *AccountPool) PreferWarmPool(accountIDs []string) []string {
 			break
 		}
 	}
+	return p.orderLiveWarmCandidates(result)
+}
+
+func (p *AccountPool) orderLiveWarmCandidates(result []string) []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	result = slices.DeleteFunc(result, func(id string) bool {
+		return p.byID[id] == nil
+	})
 	if p.routingStrategy != "round-robin" {
 		sort.SliceStable(result, func(left int, right int) bool {
 			return p.accountRankLocked(result[left]) < p.accountRankLocked(result[right])
